@@ -29,9 +29,10 @@ virtudoc search "middleware pipeline" --name mylib
 virtudoc search "anything" --name mylib --outline
 ```
 
-The terminal prints exactly the fragments an agent would receive: Markdown
-text, the heading path and the source file path, plus project notes when
-they match the query.
+The terminal runs the same ranking and prints the fragments: Markdown text,
+the heading path and the source file path, plus project notes when they match
+the query. The MCP response adds the `coverage`, `missing_identifiers` and
+`version_mismatch` blocks, and refreshes a stale index before searching.
 
 ## 4. Attach a team note
 

@@ -215,6 +215,9 @@ Fragments mode returns:
   memory. `unreturned_identifiers` lists identifiers that **are** in the
   documentation but not on this page; query them directly or continue with
   `page=2`. In outline mode `unreturned_identifiers` is always empty.
+  At most `coverage.max_identifiers` query identifiers per response are
+  checked (default 8); identifiers beyond that limit are silently left
+  unchecked and appear in neither list.
   `matched` means every identifier exists in the documentation, not that the
   documentation fully answers the question.
 - Notes that mention an identifier from `missing_identifiers` carry

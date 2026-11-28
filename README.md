@@ -65,7 +65,9 @@ virtudoc add /path/to/worktree --name mylib --branch
 # Index statistics
 virtudoc list
 
-# Search from the terminal (same results an agent will get via MCP)
+# Search from the terminal (same ranking as the MCP tools; the MCP response
+# also adds coverage, missing_identifiers and version_mismatch after an
+# auto-refresh)
 virtudoc search "how to handle authentication errors"
 
 # Incremental reindexing after the docs changed
@@ -200,7 +202,9 @@ without stdio support: `virtudoc serve --http [port]` (default port 8765).
   results — the same query returns the same fragments.
 - **Documentation structure fits BM25 better than similarity search:**
   chunks are cut along headings, results carry their section path, and the
-  token budget is respected exactly — so an agent gets a predictable,
+  token budget is enforced on a built-in estimate (about 4 characters per
+  token for Latin text, 3 for Cyrillic) — so treat the limit as an
+  estimated budget, not an exact token count, and an agent gets predictable,
   bounded context.
 
 If you only consume public docs and prefer hosted infrastructure, Context7

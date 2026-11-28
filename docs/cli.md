@@ -99,12 +99,18 @@ such as `local/mylib@2.2.0`.
 virtudoc search <query> [--name <name>] [--tokens N] [--page N] [--section "Path -> Branch"] [--outline]
 ```
 
-Prints the same fragments an agent receives via MCP. The summary line reports
+Runs the same ranking as the MCP tools and prints the fragments with their
+heading path and source file. The MCP response additionally carries the
+`coverage`, `missing_identifiers` and `version_mismatch` blocks and refreshes
+a stale index before searching. The summary line reports
 `fragments` on the page, `total_matches` for the query, `has_more` and the
 consumed `tokens`; when `has_more` is true, use `--page N+1` to continue.
 `--outline` prints the section tree of a library (requires `--name`) with
 chunk counts and token estimates; `--section` restricts output to one branch
 in both modes.
+
+There is no `--language` flag: the code-example language boost is MCP-only
+and is selected with the `language` parameter of `get-library-docs`.
 
 ## note — project notes
 

@@ -32,6 +32,11 @@ max_identifiers = 8                # max query identifiers checked per response
 
 [notes]
 max_tokens = 800                   # budget for the project notes block
+pinned_max_tokens = 400            # budget for pinned notes; the rest are omitted
+max_note_tokens = 300              # largest note accepted by `note add`
+auto_anchor_k = 3                  # documents auto-anchored to a note
+auto_anchor_ratio = 0.5            # min score of an auto-anchor vs the best hit
+max_symbols = 10                   # symbol anchors taken from the note text
 
 [server]
 transport = "stdio"                # MCP transport: stdio or http

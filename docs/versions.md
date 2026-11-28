@@ -104,6 +104,14 @@ the report before anything is recorded. Matched libraries are linked to the
 manifest the dependency was found in, which matters when the dependency is
 declared only in a lockfile.
 
+The report and the link read the manifests differently. The report walks
+`MANIFEST_CANDIDATES` order, where the direct manifests (`pyproject.toml`,
+`package.json`, `requirements.txt`, `go.mod`, `conanfile.py`,
+`conanfile.txt`) come before `uv.lock`, `poetry.lock` and `Pipfile.lock`, so
+it can show a declared range for a dependency. `--link` records the
+lockfile-first value instead: `uv.lock`, `poetry.lock` and `Pipfile.lock`
+win over the declared range, and the linked version is the resolved one.
+
 ## Where the warning appears
 
 When the linked dependency version diverges from the documentation

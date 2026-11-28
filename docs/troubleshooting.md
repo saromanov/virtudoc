@@ -53,8 +53,9 @@ a different `--name`. Removal goes through `virtudoc remove <name>`.
 **Causes:**
 - Files over 5 MB are skipped — the paths are listed in the `add`/`fetch`
   output (stderr).
-- Unsupported formats (anything but Markdown `.md`/`.mdx`,
-  reStructuredText `.rst`, plain text).
+- Unsupported formats — anything outside Markdown `.md`/`.mdx`,
+  reStructuredText `.rst`, plain text `.txt` and HTML `.html`/`.htm`
+  (best-effort text extraction).
 
 **Fix:** split oversized pages, convert exotic formats to Markdown before
 indexing.

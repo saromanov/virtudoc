@@ -81,9 +81,11 @@ unrelated page does not.
 ## How notes reach agents
 
 When `get-library-docs` (or `virtudoc search --name`) runs, pinned notes come
-first, then the notes whose words match the query. Every note carries
-`status`, `stale_reason`, `stale_details` and `reviewed_at` in the same
-response. `stale_details` holds up to five items, chosen by the reason:
+first, then the notes whose words match the query. The MCP response carries
+`status`, `stale_reason`, `stale_details` and `reviewed_at` for every note.
+The terminal `search` prints only the note id, its creation time and the text;
+ask for statuses with `virtudoc note list` (or the review output).
+`stale_details` holds up to five items, chosen by the reason:
 
 | `stale_reason` | `stale_details` |
 |---|---|
@@ -145,4 +147,6 @@ kinds of anchors and accept the removal. `note edit` always re-anchors.
          mylib: note #3 is 410 tokens (limit 300): split this note
 ```
 
-`doctor` exits with code `1` while notes are stale, so CI can gate on it.
+`doctor` exits with code `1` only when it reports problems; stale notes are
+warnings and do not change the exit code on their own. With `--strict` they
+do, so CI gates on notes with `virtudoc doctor --strict`.
