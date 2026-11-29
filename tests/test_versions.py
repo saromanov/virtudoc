@@ -457,7 +457,7 @@ def test_extract_from_conan_lock_graph_lock_nodes(tmp_path):
 def test_extract_from_conanfile_py_requires_attribute(tmp_path):
     manifest = tmp_path / "conanfile.py"
     manifest.write_text(
-        '''
+        """
 from conans import ConanFile
 
 
@@ -470,7 +470,7 @@ class DemoConan(ConanFile):
     )
 
     generators = "cmake", "gcc"
-''',
+""",
         encoding="utf-8",
     )
     assert extract_dependencies(manifest) == {

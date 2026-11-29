@@ -336,9 +336,7 @@ def test_export_import_restores_notes_and_description(home, docs_dir, tmp_path, 
     assert "imported: 1, failed: 0" in out
     assert "restored 2 note(s)" in out
     with open_db(Config().db_path) as conn:
-        row = conn.execute(
-            "SELECT description FROM libraries WHERE id = 'local/demo'"
-        ).fetchone()
+        row = conn.execute("SELECT description FROM libraries WHERE id = 'local/demo'").fetchone()
         assert row["description"] == "Demo documentation"
         restored = {note.text: note for note in list_notes(conn, "local/demo")}
         assert set(restored) == {

@@ -371,12 +371,7 @@ def trim_to_window(text: str, tokens: list[str], window_tokens: int) -> str:
         return text
     window_chars = window_tokens * CYRILLIC_CHARS_PER_TOKEN  # worst-case density
     anchors = sorted(
-        {
-            form
-            for tok in tokens
-            for form in (tok, _stem(tok), _stem_alternative(tok))
-            if form
-        }
+        {form for tok in tokens for form in (tok, _stem(tok), _stem_alternative(tok)) if form}
     )
     start, end = _best_window(text, anchors, window_chars)
     start, end = _snap_window(text, start, end)
