@@ -19,6 +19,7 @@ DEFAULTS: dict[str, dict[str, object]] = {
     "index": {"auto_refresh": True},
     "search": {"default_tokens": 5000, "max_results": 20, "snippet_window_tokens": 400},
     "coverage": {"max_identifiers": 8},
+    "grounding": {"max_identifiers": 12, "max_files": 2000},
     "notes": {
         "max_tokens": 800,
         "max_note_tokens": 300,

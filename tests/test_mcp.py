@@ -171,6 +171,44 @@ async def test_mcp_get_library_docs_budget(home_index):
 
 
 @pytest.mark.anyio
+async def test_mcp_get_docs_reports_grounding_for_both_modes(home, docs_dir, tmp_path):
+    from virtudoc.mcp_server import build_server
+
+    with open_db(Config().db_path) as conn:
+        lib_id = add_library(conn, docs_dir, "demo", version="1.0")
+        index_library(conn, lib_id, Chunker())
+    project = tmp_path / "project"
+    site = project / ".venv" / "lib" / "python3.14" / "site-packages"
+    package = site / "demo"
+    package.mkdir(parents=True)
+    (project / ".venv" / "pyvenv.cfg").write_text("home = /usr/bin\n", encoding="utf-8")
+    (package / "module.py").write_text("def build_widget():\n    return None\n", encoding="utf-8")
+    dist_info = site / "demo-1.0.0.dist-info"
+    dist_info.mkdir()
+    (dist_info / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: demo\nVersion: 1.0.0\n",
+        encoding="utf-8",
+    )
+    (project / "requirements.txt").write_text("demo==1.0.0\n", encoding="utf-8")
+
+    server = build_server(Config())
+    for mode in ("fragments", "outline"):
+        result = await server.call_tool(
+            "get-library-docs",
+            {
+                "libraryId": "local/demo",
+                "query": "`build_widget`",
+                "mode": mode,
+                "projectPath": str(project),
+            },
+        )
+        payload = _payload(result)
+        assert payload["grounding"]["status"] == "verified"
+        assert payload["grounding"]["origin"] == "virtualenv"
+        assert payload["grounding"]["source_locations"]["build_widget"] == "module.py:1"
+
+
+@pytest.mark.anyio
 async def test_mcp_get_library_docs_uses_configured_default_tokens(home_index):
     from virtudoc.mcp_server import build_server
 

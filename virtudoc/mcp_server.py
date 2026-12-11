@@ -18,6 +18,7 @@ from .config import Config, data_dir
 from .coverage import IdentifierChecker, assess
 from .db import open_db
 from .fetcher import ensure_pinned_checkout
+from .grounding import verify
 from .indexer.chunker import Chunker
 from .indexer.indexer import refresh_if_stale
 from .logging_setup import get_logger
@@ -28,7 +29,9 @@ from .versions import (
     ResolvedVersion,
     library_version_choices,
     mismatch_payload,
+    resolve_environment_version,
     resolve_project_version,
+    resolve_vendor_version,
 )
 
 logger = get_logger("mcp")
@@ -80,6 +83,31 @@ def _project_payload(project: Path, resolved: ResolvedVersion) -> dict[str, str]
         "dependency_name": resolved.dependency_name,
         "dependency_version": resolved.version,
     }
+
+
+def _grounding_payload(
+    conn: sqlite3.Connection,
+    config: Config,
+    library: sqlite3.Row,
+    query: str,
+    project_path: str | None,
+) -> dict:
+    project = Path(project_path).expanduser() if project_path else Path.cwd()
+    resolved = resolve_project_version(project, library["name"])
+    if resolved is None:
+        resolved = resolve_environment_version(project, library["name"])
+    if resolved is None:
+        resolved = resolve_vendor_version(project, library["name"])
+    dep_version = resolved.version if resolved is not None else None
+    return verify(
+        conn,
+        project,
+        library["id"],
+        library["name"],
+        query,
+        dep_version,
+        config=config,
+    )
 
 
 def build_server(config: Config) -> MCPServer:
@@ -197,7 +225,7 @@ def build_server(config: Config) -> MCPServer:
         page = max(page, 1)
         with connect() as conn:
             lib = conn.execute(
-                "SELECT id, version FROM libraries WHERE id = ?", (libraryId,)
+                "SELECT id, name, version FROM libraries WHERE id = ?", (libraryId,)
             ).fetchone()
             if lib is None:
                 raise ToolError(
@@ -210,6 +238,7 @@ def build_server(config: Config) -> MCPServer:
                 refresh_if_stale(conn, libraryId, chunker)
             checker = IdentifierChecker(conn, libraryId)
             warning = mismatch_payload(conn, libraryId, project_path=projectPath)
+            grounding = _grounding_payload(conn, config, lib, query, projectPath)
             limit = config.get_int("coverage.max_identifiers")
             if mode == "outline":
                 tree = library_outline(conn, libraryId, section=section)
@@ -234,6 +263,7 @@ def build_server(config: Config) -> MCPServer:
                 )
                 return doc_payload(
                     warning,
+                    grounding=grounding,
                     library_id=libraryId,
                     documentation_version=lib["version"],
                     query=query,
@@ -294,6 +324,7 @@ def build_server(config: Config) -> MCPServer:
                 ]
             return doc_payload(
                 warning,
+                grounding=grounding,
                 library_id=libraryId,
                 documentation_version=lib["version"],
                 query=query,
