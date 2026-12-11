@@ -158,6 +158,37 @@ async def test_mcp_get_library_docs(home_index):
 
 
 @pytest.mark.anyio
+async def test_mcp_get_docs_reports_source_drift(home, docs_dir):
+    from virtudoc.mcp_server import build_server
+
+    with open_db(Config().db_path) as conn:
+        lib_id = add_library(conn, docs_dir, "demo", version="1.0")
+        index_library(conn, lib_id, Chunker())
+    config = Config()
+    config.values["index.auto_refresh"] = False
+    server = build_server(config)
+
+    for mode in ("fragments", "outline"):
+        payload = _payload(
+            await server.call_tool(
+                "get-library-docs",
+                {"libraryId": "local/demo", "query": "middleware конвейер", "mode": mode},
+            )
+        )
+        assert payload["source_changed_since_index"] is False
+        assert isinstance(payload["index_age_seconds"], int)
+        assert payload["index_age_seconds"] >= 0
+
+    (docs_dir / "fresh-late.md").write_text("# Свежесть\n\nNew content.\n", encoding="utf-8")
+    payload = _payload(
+        await server.call_tool(
+            "get-library-docs", {"libraryId": "local/demo", "query": "middleware конвейер"}
+        )
+    )
+    assert payload["source_changed_since_index"] is True
+
+
+@pytest.mark.anyio
 async def test_mcp_get_library_docs_budget(home_index):
     async with stdio_client(_server_params(home_index)) as (read, write):
         async with ClientSession(read, write) as session:

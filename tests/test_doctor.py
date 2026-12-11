@@ -116,6 +116,63 @@ def test_doctor_reports_no_libraries(conn, tmp_path):
     assert result.problems == 0
 
 
+def test_doctor_reports_drift_section(conn, docs_dir, tmp_path):
+    from virtudoc.doctor import run_doctor
+    from virtudoc.indexer.chunker import Chunker
+    from virtudoc.indexer.indexer import add_library, index_library
+
+    lib_id = add_library(conn, docs_dir, "demo")
+    index_library(conn, lib_id, Chunker())
+
+    result = run_doctor(conn, _doctor_config(tmp_path))
+    assert any("drift:" in line for line in result.lines)
+    assert any("git state unknown" in line for line in result.lines)
+    assert result.problems == 0
+
+
+def test_doctor_reports_moved_git_source(home, tmp_path, capsys):
+    if shutil.which("git") is None:
+        pytest.skip("git not available")
+    clone = _clone(_git_origin(tmp_path), tmp_path)
+    assert main(["add", str(clone), "--name", "demo"]) == 0
+    capsys.readouterr()
+    (clone / "index.md").write_text("# Docs v2\n", encoding="utf-8")
+    subprocess.run(
+        ["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "docs"],
+        cwd=clone,
+        check=True,
+    )
+
+    code = main(["doctor"])
+    out = capsys.readouterr().out
+    assert "drift:" in out
+    assert "source moved since the last index" in out
+    assert code == 1
+
+
+def test_doctor_reports_dirty_transition(home, tmp_path, capsys):
+    if shutil.which("git") is None:
+        pytest.skip("git not available")
+    clone = _clone(_git_origin(tmp_path), tmp_path)
+    assert main(["add", str(clone), "--name", "demo"]) == 0
+    capsys.readouterr()
+    (clone / "wip.md").write_text("# WIP\n", encoding="utf-8")
+
+    code = main(["doctor"])
+    out = capsys.readouterr().out
+    assert "working tree changed since the last index" in out
+    assert code == 1
+
+
+def test_doctor_reports_clean_git_source(home, tmp_path, capsys):
+    if shutil.which("git") is None:
+        pytest.skip("git not available")
+    clone = _clone(_git_origin(tmp_path), tmp_path)
+    code, out = _add_and_doctor(clone, capsys)
+    assert code == 0
+    assert "source matches the index" in out
+
+
 def test_doctor_reports_missing_manifest(conn, docs_dir, tmp_path):
     from virtudoc.doctor import run_doctor
     from virtudoc.indexer.chunker import Chunker

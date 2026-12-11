@@ -110,6 +110,7 @@ def _schema_ready(conn: sqlite3.Connection) -> bool:
         "library_symbols",
         "project_links",
         "symbol_map",
+        "source_state",
         "meta",
     }
     if not required <= names:
@@ -245,6 +246,13 @@ def init_schema(conn: sqlite3.Connection) -> None:
             status TEXT NOT NULL,
             location TEXT,
             PRIMARY KEY (library_id, dep_version, symbol)
+        );
+
+        CREATE TABLE IF NOT EXISTS source_state (
+            library_id TEXT PRIMARY KEY REFERENCES libraries(id) ON DELETE CASCADE,
+            commit_hash TEXT NOT NULL,
+            dirty INTEGER NOT NULL DEFAULT 0,
+            recorded_at TEXT NOT NULL
         );
 
         CREATE TABLE IF NOT EXISTS meta (
