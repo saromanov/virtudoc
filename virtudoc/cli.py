@@ -19,11 +19,13 @@ from .indexer.indexer import (
     LibraryExistsError,
     LibraryNotFoundError,
     add_and_index_library,
+    add_library_source,
     delete_library,
     get_library,
     index_library,
     list_libraries,
     reindex_library,
+    remove_library_source,
     update_all,
 )
 from .logging_setup import setup_logging
@@ -46,7 +48,7 @@ from .notes import (
     set_pinned,
 )
 from .onboarding import format_report, link_matches, scan_project
-from .search.engine import library_outline, search
+from .search.engine import library_outline, search, secondary_source_count
 from .tokens import estimate_tokens
 from .versions import (
     MANIFEST_CANDIDATES,
@@ -206,7 +208,7 @@ def cmd_list(args: argparse.Namespace, cfg: Config) -> int:
         return 0
     header = (
         f"{'ID':<28} {'Version':<10} {'Channel':<8} {'Documents':>9} {'Chunks':>8} "
-        f"{'Size':>10} {'Updated':<20} Source"
+        f"{'Secondary':>9} {'Size':>10} {'Updated':<20} Source"
     )
     print(header)
     for row in rows:
@@ -215,6 +217,7 @@ def cmd_list(args: argparse.Namespace, cfg: Config) -> int:
         print(
             f"{row['id']:<28} {row['version'] or '-':<10} {row['channel']:<8} "
             f"{row['doc_count']:>9} {row['chunk_count']:>8} "
+            f"{row['secondary_source_count']:>9} "
             f"{size_str:>10} {row['updated_at']:<20} {row['source_path']}"
         )
     return 0
@@ -260,6 +263,9 @@ def cmd_search(args: argparse.Namespace, cfg: Config) -> int:
                 f"outline of {library_id}" + (f" (section: {args.section})" if args.section else "")
             )
             _print_outline(tree)
+            other = secondary_source_count(conn, library_id)
+            if other:
+                print(f"other sources: {other} (outline covers the primary source)")
             return 0
         budget = args.tokens if args.tokens is not None else cfg.get_int("search.default_tokens")
         if budget <= 0:
@@ -646,6 +652,50 @@ def cmd_unlink(args: argparse.Namespace, cfg: Config) -> int:
         print(f"{lib['id']} has no project link")
         return 0
     print(f"unlinked {lib['id']}")
+    return 0
+
+
+def cmd_link_source(args: argparse.Namespace, cfg: Config) -> int:
+    with _open(cfg) as conn:
+        try:
+            lib = get_library(conn, args.name)
+        except LibraryNotFoundError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        try:
+            stats = add_library_source(
+                conn,
+                lib["id"],
+                Path(args.path),
+                _chunker_from_config(cfg),
+                rank=args.rank,
+                kind=args.kind,
+            )
+        except (LibraryNotFoundError, ValueError, IndexLockError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+    print(f"linked source {Path(args.path).expanduser().resolve()} to {lib['id']}")
+    print(stats.summary())
+    _print_skipped(stats.skipped_files)
+    return 0 if stats.errors == 0 else 1
+
+
+def cmd_unlink_source(args: argparse.Namespace, cfg: Config) -> int:
+    with _open(cfg) as conn:
+        try:
+            lib = get_library(conn, args.name)
+        except LibraryNotFoundError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        try:
+            removed = remove_library_source(conn, lib["id"], Path(args.path))
+        except (LibraryNotFoundError, ValueError, IndexLockError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+    if not removed:
+        print(f"error: {lib['id']} has no source {args.path}", file=sys.stderr)
+        return 1
+    print(f"unlinked source {args.path} from {lib['id']}")
     return 0
 
 
@@ -1159,6 +1209,31 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("unlink", help="remove the project link of a library")
     p.add_argument("name", help="library name")
     p.set_defaults(func=cmd_unlink)
+
+    p = sub.add_parser(
+        "link-source", help="register an additional documentation source for a library"
+    )
+    p.add_argument("name", help="library name")
+    p.add_argument("path", help="path to the additional documentation directory")
+    p.add_argument(
+        "--rank",
+        type=int,
+        default=2,
+        help="authority rank (default: 2; the primary source is rank 1)",
+    )
+    p.add_argument(
+        "--kind",
+        choices=("repo", "site"),
+        help="source kind: repository docs or a generated docs site",
+    )
+    p.set_defaults(func=cmd_link_source)
+
+    p = sub.add_parser(
+        "unlink-source", help="remove an additional documentation source from a library"
+    )
+    p.add_argument("name", help="library name")
+    p.add_argument("path", help="path of the registered source")
+    p.set_defaults(func=cmd_unlink_source)
 
     p = sub.add_parser("doctor", help="check configuration, sources, index integrity")
     p.add_argument(

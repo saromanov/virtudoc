@@ -20,6 +20,7 @@ _SECTION_ARROW_RE = re.compile(r"\s*(?:→|->)\s*")
 
 TOPIC_BONUS = 0.25
 LANGUAGE_BONUS = 0.15
+SOURCE_RANK_BONUS = 0.05
 # A topic prefix shorter than this matches too many unrelated headings.
 MIN_TOPIC_PREFIX = 4
 NO_SECTION = "(no section)"
@@ -32,6 +33,7 @@ class Snippet:
     text: str
     score: float
     tokens: int
+    source_rank: int = 1
 
 
 @dataclass
@@ -178,8 +180,24 @@ def _fetch_candidates(
     table: str = "chunks_fts",
 ) -> list[sqlite3.Row]:
     sql = f"""
-        SELECT c.id, c.heading_path, c.text, c.token_est, c.lang, d.rel_path,
-               bm25({table}) AS rank
+        SELECT c.id, c.heading_path, c.text, c.token_est, c.lang, c.library_id, d.rel_path,
+               bm25({table}) AS rank,
+               COALESCE(
+                   (SELECT ls.rank FROM library_sources ls
+                    WHERE ls.library_id = c.library_id
+                      AND substr(d.rel_path, 1, length(ls.source_path) + 1)
+                          = ls.source_path || '/'
+                    ORDER BY ls.rank LIMIT 1),
+                   1
+               ) AS source_rank,
+               COALESCE(
+                   (SELECT ls.source_path FROM library_sources ls
+                    WHERE ls.library_id = c.library_id
+                      AND substr(d.rel_path, 1, length(ls.source_path) + 1)
+                          = ls.source_path || '/'
+                    ORDER BY ls.rank LIMIT 1),
+                   ''
+               ) AS source_key
         FROM {table}
         JOIN chunks c ON c.id = {table}.rowid
         JOIN documents d ON d.id = c.document_id
@@ -406,6 +424,23 @@ def _dedupe_snippets(snippets: list[Snippet]) -> list[Snippet]:
     ]
 
 
+def _row_source_rank(row: sqlite3.Row) -> int:
+    """Authority rank of the snippet's source; 1 is the primary source."""
+    try:
+        value = row["source_rank"]
+    except (KeyError, IndexError):
+        return 1
+    return int(value or 1)
+
+
+def _row_source_key(row: sqlite3.Row) -> str:
+    """Registered source path of the snippet; the primary source maps to ''."""
+    try:
+        return str(row["source_key"] or "")
+    except (KeyError, IndexError):
+        return ""
+
+
 def _page_snippets(
     scored: list[tuple[float, sqlite3.Row]],
     tokens: list[str],
@@ -454,6 +489,7 @@ def _page_snippets(
                     text=text,
                     score=round(score, 4),
                     tokens=est,
+                    source_rank=_row_source_rank(row),
                 )
             )
             cursor += 1
@@ -480,9 +516,36 @@ def _rank_candidates(
             score *= 1.0 + TOPIC_BONUS
         if language and (row["lang"] or "").lower() == language.lower():
             score *= 1.0 + LANGUAGE_BONUS
+        score *= 1.0 + SOURCE_RANK_BONUS / max(1, _row_source_rank(row))
         scored.append((tier, score, row))
     scored.sort(key=lambda item: (item[0], -item[1]))
     return [(score, row) for _, score, row in scored]
+
+
+def _fragment_key(row: sqlite3.Row) -> tuple[str, str]:
+    return (row["library_id"], " ".join(row["text"].split()))
+
+
+def _suppress_duplicates(
+    scored: list[tuple[float, sqlite3.Row]],
+) -> list[tuple[float, sqlite3.Row]]:
+    """Serve one copy of a fragment present in several sources of a library.
+
+    Fragments from the same source are kept: two documents of one repository
+    may legitimately repeat a sentence. A cross-source duplicate keeps the
+    fragment of the higher-rank source.
+    """
+    winners: dict[tuple[str, str], tuple[int, str]] = {}
+    for _, row in scored:
+        key = _fragment_key(row)
+        candidate = (_row_source_rank(row), _row_source_key(row))
+        if key not in winners or candidate < winners[key]:
+            winners[key] = candidate
+    return [
+        (score, row)
+        for score, row in scored
+        if (_row_source_rank(row), _row_source_key(row)) == winners[_fragment_key(row)]
+    ]
 
 
 def search(
@@ -524,7 +587,7 @@ def search(
         ):
             rows_by_id.setdefault(row["id"], row)
     trigram_only = set(rows_by_id) - {row["id"] for row in candidates}
-    scored = _rank_candidates(rows_by_id, trigram_only, tokens, language)
+    scored = _suppress_duplicates(_rank_candidates(rows_by_id, trigram_only, tokens, language))
 
     result.total_matches = len(scored)
     result.snippets, result.has_more = _page_snippets(
@@ -679,6 +742,14 @@ class OutlineNode:
         }
 
 
+def secondary_source_count(conn: sqlite3.Connection, library_id: str) -> int:
+    """Number of registered secondary sources of a library."""
+    row = conn.execute(
+        "SELECT COUNT(*) FROM library_sources WHERE library_id = ?", (library_id,)
+    ).fetchone()
+    return int(row[0]) if row else 0
+
+
 def library_outline(
     conn: sqlite3.Connection,
     library_id: str,
@@ -688,9 +759,16 @@ def library_outline(
     section = normalize_section(section)
     rows = conn.execute(
         """
-        SELECT heading_path, COUNT(*), COALESCE(SUM(token_est), 0)
-        FROM chunks WHERE library_id = ?
-        GROUP BY heading_path ORDER BY heading_path
+        SELECT c.heading_path, COUNT(*), COALESCE(SUM(c.token_est), 0)
+        FROM chunks c
+        JOIN documents d ON d.id = c.document_id
+        WHERE c.library_id = ?
+          AND NOT EXISTS (
+              SELECT 1 FROM library_sources ls
+              WHERE ls.library_id = c.library_id
+                AND substr(d.rel_path, 1, length(ls.source_path) + 1) = ls.source_path || '/'
+          )
+        GROUP BY c.heading_path ORDER BY c.heading_path
         """,
         (library_id,),
     ).fetchall()
