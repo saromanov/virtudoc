@@ -61,13 +61,21 @@ libraries).
 
 ## Auto-refresh while the server runs
 
-Each `get-library-docs` call first compares the source against
-`indexed_at` (config `index.auto_refresh`, on by default): a file added or
-deleted (count mismatch) or any file with a newer mtime triggers an
-incremental reindex before the search, so a long-running `serve` session
-always answers with current docs. Startup itself indexes nothing: it only
-resets pinned fetch checkouts, and the first request pays this freshness
-check. The check is local-only: file stats, no network.
+Each `get-library-docs` call first checks the source against the walk
+snapshot recorded at the start of the last indexing pass (config
+`index.auto_refresh`, on by default). The snapshot holds the file count,
+the newest mtime and the total size; a difference in any of them triggers
+an incremental reindex before the search, so a long-running `serve`
+session always answers with current docs. Because the snapshot predates the
+pass, an edit made while indexing was running is caught by the next check
+even though the end-of-pass `updated_at` is newer than the edit. A content
+change that keeps the mtime is caught when the size changes; a same-size
+edit that also preserves the mtime is not detected by this cheap
+heuristic — run `virtudoc update` to force a refresh. Startup itself
+indexes nothing: it only resets pinned fetch checkouts, and the first
+request pays this freshness check. The check is local-only: file stats, no
+network. Libraries indexed by older versions have no snapshot and fall
+back to the document-count and mtime-versus-`updated_at` check.
 
 ## The SQLite index
 

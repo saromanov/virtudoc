@@ -16,6 +16,8 @@ IGNORE_FILE = ".virtudocignore"
 class WalkedFile:
     path: Path
     rel_path: str
+    size: int = 0
+    mtime: float = 0.0
 
 
 @dataclass
@@ -126,12 +128,20 @@ def walk_source(source: Path) -> WalkResult:
                 continue
             path = Path(root, filename)
             try:
-                if path.stat().st_size > MAX_FILE_SIZE:
-                    result.skipped_large.append(rel_path)
-                    continue
+                file_stat = path.stat()
             except OSError:
                 continue
-            result.files.append(WalkedFile(path=path, rel_path=rel_path))
+            if file_stat.st_size > MAX_FILE_SIZE:
+                result.skipped_large.append(rel_path)
+                continue
+            result.files.append(
+                WalkedFile(
+                    path=path,
+                    rel_path=rel_path,
+                    size=file_stat.st_size,
+                    mtime=file_stat.st_mtime,
+                )
+            )
     result.files.sort(key=lambda walked: walked.rel_path)
     result.skipped_large.sort()
     return result

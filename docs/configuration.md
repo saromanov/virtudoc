@@ -60,11 +60,13 @@ virtudoc reindex mylib
 ## Auto-refresh on tool calls
 
 With `index.auto_refresh = true` (default), every `get-library-docs` call
-first checks whether the source changed since the last indexing — a file
-count difference or any source file newer than `indexed_at` triggers a
-cheap incremental reindex before the search. Deleted files are caught by
-the count check. Set it to `false` on huge documentation trees or when
-another indexing process shares the data directory.
+first checks the source against the walk snapshot recorded at the start of
+the last indexing pass: a difference in file count, newest mtime or total
+size triggers a cheap incremental reindex before the search. An edit made
+during a pass is caught because the snapshot predates it, and a size change
+with an unchanged mtime is caught as well; a same-size edit that keeps the
+mtime is the documented limit. Set it to `false` on huge documentation
+trees or when another indexing process shares the data directory.
 
 ## Environment variables
 

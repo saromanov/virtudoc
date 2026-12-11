@@ -1,3 +1,4 @@
+import json
 import os
 import time
 
@@ -269,18 +270,13 @@ def test_failed_reindex_keeps_previous_index(conn, docs_dir, monkeypatch):
     assert conn.execute("SELECT COUNT(*) FROM chunks_fts").fetchone()[0] == before
 
 
-def _age_sources(docs_dir, seconds: float) -> None:
-    """Set every source mtime into the past, simulating 'indexed after edit'."""
-    old = time.time() - seconds
-    for path in docs_dir.iterdir():
-        if path.is_file():
-            os.utime(path, (old, old))
+def _walk_meta_key(lib_id: str) -> str:
+    return f"source_walk:{lib_id}"
 
 
 def test_refresh_if_stale_detects_modified_file(conn, docs_dir):
     lib_id = add_library(conn, docs_dir, "demo")
     index_library(conn, lib_id, Chunker())
-    _age_sources(docs_dir, 60)
     assert refresh_if_stale(conn, lib_id, Chunker()) is None  # fresh
 
     (docs_dir / "guide.md").write_text(
@@ -288,25 +284,67 @@ def test_refresh_if_stale_detects_modified_file(conn, docs_dir):
     )
     stats = refresh_if_stale(conn, lib_id, Chunker())
     assert stats is not None and stats.changed == 1
-    _age_sources(docs_dir, 60)
     assert refresh_if_stale(conn, lib_id, Chunker()) is None  # fresh again
 
 
 def test_refresh_if_stale_detects_deleted_and_added_files(conn, docs_dir):
     lib_id = add_library(conn, docs_dir, "demo")
     index_library(conn, lib_id, Chunker())
-    _age_sources(docs_dir, 60)
     (docs_dir / "api.md").unlink()
     stats = refresh_if_stale(conn, lib_id, Chunker())
     assert stats is not None and stats.removed == 1
-    _age_sources(docs_dir, 60)
     (docs_dir / "extra.md").write_text(
         "# Extra\n\nНовый файл для проверки счётчика.\n", encoding="utf-8"
     )
     stats = refresh_if_stale(conn, lib_id, Chunker())
     assert stats is not None and stats.changed == 1
-    _age_sources(docs_dir, 60)
     assert refresh_if_stale(conn, lib_id, Chunker()) is None
+
+
+def test_refresh_if_stale_detects_edit_made_during_pass(conn, docs_dir):
+    lib_id = add_library(conn, docs_dir, "demo")
+    index_library(conn, lib_id, Chunker())
+    changed = docs_dir / "guide.md"
+    old_mtime = changed.stat().st_mtime
+    changed.write_text("# Правка\n\nФайл изменён во время прохода.\n", encoding="utf-8")
+    stamp = time.time() + 5
+    os.utime(changed, (stamp, stamp))
+
+    key = _walk_meta_key(lib_id)
+    stored = json.loads(conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()[0])
+    stored["max_mtime"] = old_mtime
+    conn.execute("UPDATE meta SET value = ? WHERE key = ?", (json.dumps(stored), key))
+    conn.commit()
+
+    stats = refresh_if_stale(conn, lib_id, Chunker())
+    assert stats is not None and stats.changed == 1
+
+
+def test_refresh_if_stale_detects_mtime_preserving_write(conn, docs_dir):
+    lib_id = add_library(conn, docs_dir, "demo")
+    index_library(conn, lib_id, Chunker())
+    target = docs_dir / "api.md"
+    original = target.stat()
+    target.write_text("# API\n\nКороткий текст.\n", encoding="utf-8")
+    os.utime(target, ns=(original.st_atime_ns, original.st_mtime_ns))
+
+    stats = refresh_if_stale(conn, lib_id, Chunker())
+    assert stats is not None and stats.changed == 1
+
+
+def test_refresh_if_stale_reindexes_after_clear(conn, docs_dir):
+    from virtudoc.indexer.indexer import clear_library_index
+
+    lib_id = add_library(conn, docs_dir, "demo")
+    index_library(conn, lib_id, Chunker())
+    clear_library_index(conn, lib_id)
+    walk_rows = conn.execute(
+        "SELECT COUNT(*) FROM meta WHERE key = ?", (_walk_meta_key(lib_id),)
+    ).fetchone()[0]
+    assert walk_rows == 0
+
+    stats = refresh_if_stale(conn, lib_id, Chunker())
+    assert stats is not None and stats.changed == 3
 
 
 def test_refresh_if_stale_unknown_library(conn):
@@ -397,6 +435,10 @@ def test_refresh_if_stale_handles_invalid_timestamp(conn, docs_dir):
     lib_id = add_library(conn, docs_dir, "demo")
     index_library(conn, lib_id, Chunker())
     conn.execute("UPDATE libraries SET updated_at = 'not-a-date' WHERE id = ?", (lib_id,))
+    conn.commit()
+    assert refresh_if_stale(conn, lib_id, Chunker()) is None
+
+    conn.execute("DELETE FROM meta WHERE key = ?", (_walk_meta_key(lib_id),))
     conn.commit()
     assert refresh_if_stale(conn, lib_id, Chunker()) is not None
 

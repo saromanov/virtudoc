@@ -100,10 +100,11 @@ sections — or inspect the tree upfront with
 ## The agent does not see my latest edits
 
 Indexing happens on the first `get-library-docs` call for a library, when
-its source is newer than the index (`index.auto_refresh`). Startup does not
-index. If you still see stale data: check that the edit
+its source changed since the last indexing pass (`index.auto_refresh`).
+Startup does not index. If you still see stale data: check that the edit
 is saved, that the server uses the same data directory (see the first
-section), and run `virtudoc update` to force an immediate refresh.
+section), and run `virtudoc update`: it forces a refresh regardless of
+timestamps, including a same-size edit that preserved the file mtime.
 
 ## The indexed docs keep changing / differ between machines
 
