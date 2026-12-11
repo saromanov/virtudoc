@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import importlib.metadata
 import json
+import os
 import re
 import sqlite3
 import tomllib
@@ -15,6 +17,7 @@ MANIFEST_CANDIDATES = (
     "pyproject.toml",
     "package.json",
     "requirements.txt",
+    "go.work",
     "go.mod",
     "conanfile.py",
     "conanfile.txt",
@@ -27,6 +30,8 @@ _VERSION_RE = re.compile(r"(\d+(?:\.\d+)*)")
 _MATCH_VERSION_RE = re.compile(r"v?\d+(?:\.\d+)*")
 _REQ_NAME_RE = re.compile(r"^\s*([A-Za-z0-9_.-]+)")
 _GO_MOD_RE = re.compile(r"^\s*(?:require\s+)?([^\s]+)\s+(v?\d+(?:\.\d+)+[^\s]*)")
+_GO_WORK_DIRECTIVE_RE = re.compile(r"^(use|replace)\s+(.*)$")
+_GO_MODULES_TXT_RE = re.compile(r"^#\s+(\S+)\s+(v\S+)")
 _CONAN_KEYS = ("requires", "build_requires", "python_requires")
 _CONAN_PY_REQUIRES_RE = re.compile(r"\brequires\s*=\s*")
 _CONAN_PY_SELF_REQUIRES_RE = re.compile(r"self\.requires\s*\(([^)]*)\)")
@@ -59,6 +64,7 @@ RESOLUTION_ORDER = (
     "pyproject.toml",
     "package.json",
     "requirements.txt",
+    "go.work",
     "go.mod",
     "conanfile.py",
     "conanfile.txt",
@@ -148,6 +154,57 @@ def resolve_local_dependency_version(
     if resolved is None:
         return None, None
     return resolved.version, resolved.manifest_path.name
+
+
+def resolve_environment_version(project_path: Path, library_name: str) -> ResolvedVersion | None:
+    """Version installed in a virtualenv near the project.
+
+    ``.venv`` and ``venv`` inside the project directory are checked first,
+    then the environment named by ``VIRTUAL_ENV``. Only a directory with a
+    ``pyvenv.cfg`` counts as a virtualenv, so a stray ``.venv`` directory does
+    not shadow the declared dependencies. The installed distribution wins over
+    a declared range because it names the release the project runs against.
+    """
+    project_path = Path(project_path).expanduser()
+    site_packages = _venv_site_packages(project_path)
+    if site_packages is None:
+        return None
+    wanted = normalize_name(library_name)
+    for distribution in importlib.metadata.Distribution.discover(path=[str(site_packages)]):
+        name = distribution.metadata["Name"]
+        if not name or normalize_name(name) != wanted:
+            continue
+        return ResolvedVersion(
+            manifest_path=site_packages,
+            version=distribution.version,
+            dependency_name=name,
+            spec=None,
+        )
+    return None
+
+
+def resolve_vendor_version(project_path: Path, library_name: str) -> ResolvedVersion | None:
+    """Version of a Go module vendored under ``vendor/modules.txt``."""
+    project_path = Path(project_path).expanduser()
+    vendor_dir = project_path / "vendor"
+    modules_txt = vendor_dir / "modules.txt"
+    if not modules_txt.is_file():
+        return None
+    wanted = normalize_name(library_name)
+    for line in modules_txt.read_text(encoding="utf-8", errors="replace").splitlines():
+        match = _GO_MODULES_TXT_RE.match(line)
+        if match is None:
+            continue
+        name = normalize_name(match.group(1).rsplit("/", 1)[-1])
+        if name != wanted:
+            continue
+        return ResolvedVersion(
+            manifest_path=vendor_dir,
+            version=match.group(2),
+            dependency_name=name,
+            spec=None,
+        )
+    return None
 
 
 def library_version_choices(conn: sqlite3.Connection, name_or_id: str) -> list[dict]:
@@ -332,6 +389,8 @@ def extract_dependency_specs(manifest_path: Path) -> dict[str, str | None]:
             return _deps_from_package_json(manifest_path)
         if manifest_path.name == "requirements.txt":
             return _deps_from_requirements(manifest_path)
+        if manifest_path.name == "go.work":
+            return _deps_from_go_work(manifest_path)
         if manifest_path.name == "go.mod":
             return _deps_from_go_mod(manifest_path)
         if manifest_path.name in ("uv.lock", "poetry.lock"):
@@ -429,6 +488,82 @@ def _deps_from_go_mod(path: Path) -> dict[str, str | None]:
             name = normalize_name(match.group(1).rsplit("/", 1)[-1])
             deps[name] = match.group(2)
     return deps
+
+
+def _deps_from_go_work(path: Path) -> dict[str, str | None]:
+    """Workspace dependencies: requires of every use dir plus replacements."""
+    base = path.parent
+    statements = _go_work_statements(path)
+    deps: dict[str, str | None] = {}
+    for statement in statements:
+        match = _GO_WORK_DIRECTIVE_RE.match(statement)
+        if match is None or match.group(1) != "use":
+            continue
+        go_mod = base / _go_work_path(match.group(2)) / "go.mod"
+        if go_mod.is_file():
+            deps.update(_deps_from_go_mod(go_mod))
+    for statement in statements:
+        match = _GO_WORK_DIRECTIVE_RE.match(statement)
+        if match is None or match.group(1) != "replace":
+            continue
+        _apply_go_work_replace(match.group(2), deps)
+    return deps
+
+
+def _go_work_statements(path: Path) -> list[str]:
+    statements: list[str] = []
+    block: str | None = None
+    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.split("//", 1)[0].strip()
+        if not line:
+            continue
+        if block is not None:
+            if line == ")":
+                block = None
+            else:
+                statements.append(f"{block} {line}")
+            continue
+        if line.endswith("("):
+            block = line[:-1].strip()
+            continue
+        statements.append(line)
+    return statements
+
+
+def _go_work_path(token: str) -> str:
+    return token.split()[0].strip('"')
+
+
+def _apply_go_work_replace(text: str, deps: dict[str, str | None]) -> None:
+    left, separator, right = text.partition("=>")
+    if not separator:
+        return
+    left_tokens = left.split()
+    right_tokens = right.split()
+    if not left_tokens or not right_tokens:
+        return
+    target = right_tokens[0].strip('"')
+    if len(right_tokens) > 1:
+        deps[normalize_name(target.rsplit("/", 1)[-1])] = right_tokens[1]
+        return
+    if target.startswith((".", "/")):
+        deps[normalize_name(left_tokens[0].rsplit("/", 1)[-1])] = "local"
+        return
+    deps[normalize_name(target.rsplit("/", 1)[-1])] = None
+
+
+def _venv_site_packages(project_path: Path) -> Path | None:
+    candidates = [project_path / ".venv", project_path / "venv"]
+    env = os.environ.get("VIRTUAL_ENV")
+    if env:
+        candidates.append(Path(env).expanduser())
+    for venv in candidates:
+        if not (venv / "pyvenv.cfg").is_file():
+            continue
+        for site_packages in sorted(venv.glob("lib/python*/site-packages")):
+            if site_packages.is_dir():
+                return site_packages
+    return None
 
 
 def _deps_from_package_lock(path: Path) -> dict[str, str | None]:
