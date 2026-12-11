@@ -229,6 +229,12 @@ def _git_cache_key(lib_id: str, source: Path, rank: int) -> str:
     return lib_id if rank == 1 else f"{lib_id}|{source}"
 
 
+def source_commit(conn: sqlite3.Connection, lib_id: str, source: str, rank: int) -> str | None:
+    """Commit recorded for one indexed source of a library, or None."""
+    state = _load_source_state_for(conn, lib_id, Path(source), rank)
+    return state.commit if state is not None else None
+
+
 def _store_source_state_for(conn: sqlite3.Connection, lib_id: str, source: Path, rank: int) -> None:
     if rank == 1:
         _store_source_state(conn, lib_id, source)
@@ -599,6 +605,8 @@ def _index_source(
                 token_est=chunk.token_est,
                 code_ratio=chunk.code_ratio,
                 lang=chunk.lang,
+                start_line=chunk.start_line,
+                end_line=chunk.end_line,
             )
         stats.changed += 1
         logger.debug("indexed %s: %d chunks", key, len(chunks))

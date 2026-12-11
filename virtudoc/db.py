@@ -178,7 +178,9 @@ def init_schema(conn: sqlite3.Connection) -> None:
             text TEXT NOT NULL,
             token_est INTEGER NOT NULL,
             code_ratio REAL NOT NULL DEFAULT 0,
-            lang TEXT NOT NULL DEFAULT ''
+            lang TEXT NOT NULL DEFAULT '',
+            start_line INTEGER,
+            end_line INTEGER
         );
 
         CREATE INDEX IF NOT EXISTS idx_chunks_library ON chunks(library_id);
@@ -280,6 +282,10 @@ def init_schema(conn: sqlite3.Connection) -> None:
     columns = {row[1] for row in conn.execute("PRAGMA table_info(chunks)")}
     if columns and "lang" not in columns:
         conn.execute("ALTER TABLE chunks ADD COLUMN lang TEXT NOT NULL DEFAULT ''")
+    if columns and "start_line" not in columns:
+        conn.execute("ALTER TABLE chunks ADD COLUMN start_line INTEGER")
+    if columns and "end_line" not in columns:
+        conn.execute("ALTER TABLE chunks ADD COLUMN end_line INTEGER")
     note_columns = {row[1] for row in conn.execute("PRAGMA table_info(notes)")}
     if note_columns and "source_rev" not in note_columns:
         # Notes written before v4 have no recorded revision; staleness is
@@ -397,14 +403,28 @@ def insert_chunk(
     token_est: int,
     code_ratio: float,
     lang: str = "",
+    start_line: int | None = None,
+    end_line: int | None = None,
 ) -> int:
     cur = conn.execute(
         """
         INSERT INTO chunks
-            (document_id, library_id, heading_path, ord, text, token_est, code_ratio, lang)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            (document_id, library_id, heading_path, ord, text, token_est, code_ratio, lang,
+             start_line, end_line)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
-        (document_id, library_id, heading_path, ord_, text, token_est, code_ratio, lang),
+        (
+            document_id,
+            library_id,
+            heading_path,
+            ord_,
+            text,
+            token_est,
+            code_ratio,
+            lang,
+            start_line,
+            end_line,
+        ),
     )
     chunk_id = int(cur.lastrowid)
     normalized = fts_normalize(text)

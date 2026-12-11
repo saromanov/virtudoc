@@ -12,10 +12,14 @@ SUPPORTED_EXTENSIONS = {".md", ".mdx", ".rst", ".txt", ".html", ".htm"}
 
 @dataclass
 class Block:
+    """One parsed block; line numbers are 1-based and 0 when unknown."""
+
     kind: str  # "heading" | "para" | "code"
     text: str
     level: int = 0
     lang: str = ""
+    start_line: int = 0
+    end_line: int = 0
 
 
 @dataclass
@@ -41,6 +45,8 @@ _MD = MarkdownIt("commonmark")
 
 
 def parse_markdown(text: str) -> ParsedDocument:
+    front_matter = _FRONT_MATTER.match(text)
+    line_offset = text[: front_matter.end()].count("\n") if front_matter else 0
     text = _FRONT_MATTER.sub("", text)
     text = _HTML_BREAK.sub(" ", text)
     lines = text.split("\n")
@@ -70,20 +76,38 @@ def parse_markdown(text: str) -> ParsedDocument:
         code_rows.update(range(start, min(end, len(lines))))
 
     buffer: list[str] = []
+    buffer_line = 0
 
     def flush_para() -> None:
+        nonlocal buffer_line
         if buffer:
             para = "\n".join(buffer).strip("\n")
             if para.strip():
-                blocks.append(Block("para", para))
+                blocks.append(
+                    Block(
+                        "para",
+                        para,
+                        start_line=buffer_line,
+                        end_line=buffer_line + len(buffer) - 1,
+                    )
+                )
             buffer.clear()
+            buffer_line = 0
 
     i = 0
     while i < len(lines):
         if i in headings:
             flush_para()
             level, plain_text = headings[i]
-            blocks.append(Block("heading", plain_text, level=level))
+            blocks.append(
+                Block(
+                    "heading",
+                    plain_text,
+                    level=level,
+                    start_line=i + 1 + line_offset,
+                    end_line=i + 1 + line_offset,
+                )
+            )
             if title is None and level == 1 and plain_text:
                 title = plain_text
             i += 1
@@ -102,13 +126,23 @@ def parse_markdown(text: str) -> ParsedDocument:
                 segment = segment[1:]
                 if segment and segment[-1].strip().startswith(("```", "~~~")):
                     segment = segment[:-1]
-            blocks.append(Block("code", "\n".join(segment), lang=lang))
+            blocks.append(
+                Block(
+                    "code",
+                    "\n".join(segment),
+                    lang=lang,
+                    start_line=i + 1 + line_offset,
+                    end_line=j + line_offset,
+                )
+            )
             i = j
             continue
         if not lines[i].strip():
             flush_para()
             i += 1
             continue
+        if not buffer:
+            buffer_line = i + 1 + line_offset
         buffer.append(lines[i])
         i += 1
     flush_para()
@@ -124,16 +158,26 @@ def parse_rst(text: str) -> ParsedDocument:
     blocks: list[Block] = []
     title: str | None = None
     buffer: list[str] = []
+    buffer_line = 0
     i = 0
 
     def flush_para() -> None:
+        nonlocal buffer_line
         if buffer:
             para = "\n".join(buffer).strip("\n")
             if para.strip():
                 literal = para.endswith("::")
                 body = para[:-1].rstrip() if literal else para
-                blocks.append(Block("para", body))
+                blocks.append(
+                    Block(
+                        "para",
+                        body,
+                        start_line=buffer_line,
+                        end_line=buffer_line + len(buffer) - 1,
+                    )
+                )
             buffer.clear()
+            buffer_line = 0
 
     while i < len(lines):
         line = lines[i]
@@ -158,19 +202,54 @@ def parse_rst(text: str) -> ParsedDocument:
             adorn = lines[i + 1].strip()[0]
             level = {"=": 1, "-": 2, "~": 3, "^": 4}.get(adorn, 5)
             plain_text = _plain(stripped)
-            blocks.append(Block("heading", plain_text, level=level))
+            blocks.append(
+                Block(
+                    "heading",
+                    plain_text,
+                    level=level,
+                    start_line=i + 1,
+                    end_line=i + 1,
+                )
+            )
             if title is None and level == 1:
                 title = plain_text
             i += 2
             continue
+        if not buffer:
+            buffer_line = i + 1
         buffer.append(line)
         i += 1
     flush_para()
     return ParsedDocument(blocks=blocks, title=title)
 
 
+def _text_block(text: str, start: int, end: int) -> Block | None:
+    """Paragraph block for ``text[start:end]`` with its 1-based line span."""
+    segment = text[start:end]
+    para = segment.strip()
+    if not para:
+        return None
+    body_start = start + len(segment) - len(segment.lstrip())
+    start_line = text.count("\n", 0, body_start) + 1
+    return Block(
+        "para",
+        para,
+        start_line=start_line,
+        end_line=start_line + para.count("\n"),
+    )
+
+
 def parse_text(text: str) -> ParsedDocument:
-    blocks = [Block("para", para.strip()) for para in re.split(r"\n\s*\n", text) if para.strip()]
+    blocks: list[Block] = []
+    position = 0
+    for match in re.finditer(r"\n\s*\n", text):
+        block = _text_block(text, position, match.start())
+        if block is not None:
+            blocks.append(block)
+        position = match.end()
+    block = _text_block(text, position, len(text))
+    if block is not None:
+        blocks.append(block)
     return ParsedDocument(blocks=blocks)
 
 

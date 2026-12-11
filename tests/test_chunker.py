@@ -1,3 +1,5 @@
+import pytest
+
 from virtudoc.indexer.chunker import Chunker
 from virtudoc.indexer.parsers import parse_markdown
 from virtudoc.tokens import estimate_tokens
@@ -170,3 +172,52 @@ def test_whitespace_only_document_produces_no_chunks():
 
     doc = ParsedDocument(blocks=[Block("para", "   "), Block("para", "\n\n")])
     assert Chunker().chunk(doc) == []
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_chunk_line_numbers_are_exact(newline):
+    lines = [
+        "# Title",
+        "",
+        "Intro paragraph.",
+        "",
+        "## First",
+        "",
+        "First paragraph line.",
+        "",
+        "## Second",
+        "",
+        "Second paragraph.",
+        "",
+        "Third paragraph.",
+    ]
+    chunks = Chunker().chunk(parse_markdown(newline.join(lines)))
+    assert [(chunk.start_line, chunk.end_line) for chunk in chunks] == [
+        (3, 3),
+        (7, 7),
+        (11, 13),
+    ]
+
+
+def test_chunk_lines_skip_front_matter():
+    text = "---\ntitle: T\n---\n# Title\n\nBody line.\n"
+    chunks = Chunker().chunk(parse_markdown(text))
+    assert [(chunk.start_line, chunk.end_line) for chunk in chunks] == [(6, 6)]
+
+
+def test_code_block_lines_cover_fences():
+    text = "# T\n\n```python\nprint(1)\nprint(2)\n```\n"
+    chunks = Chunker().chunk(parse_markdown(text))
+    assert [(chunk.start_line, chunk.end_line) for chunk in chunks] == [(3, 6)]
+
+
+def test_oversized_paragraph_parts_keep_line_ranges():
+    body = "\n".join(f"line {index} " + "x" * 60 for index in range(20))
+    text = f"# T\n\n{body}\n"
+    chunks = Chunker(target_tokens=50, max_tokens=50, overlap_tokens=0).chunk(parse_markdown(text))
+    assert len(chunks) >= 3
+    assert chunks[0].start_line == 3
+    spans = [(chunk.start_line, chunk.end_line) for chunk in chunks]
+    assert spans == sorted(spans)
+    assert spans[-1][1] == 22
+    assert all(start <= end for start, end in spans)

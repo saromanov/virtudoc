@@ -198,6 +198,9 @@ Fragments mode returns:
     {
       "heading_path": "API -> Authentication",
       "source": "api/auth.md",
+      "source_rank": 1,
+      "lines": [12, 48],
+      "commit": "4f1c2ab9e3d5",
       "text": "Markdown fragment...",
       "score": 2.41
     }
@@ -244,6 +247,12 @@ Fragments mode returns:
   The topic boost and the code-language boost multiply it. Scores are
   comparable only within one response — see
   [How search works](search.md#score-semantics).
+- `lines` is the inclusive 1-based line range of the fragment inside `source`;
+  `null` when the index predates line tracking or the format has no stable
+  lines (HTML). `commit` is the commit of the source the index was built
+  from, recorded at indexing time and read from the index — the query path
+  runs no git commands. `commit` is `null` for a non-git source and for an
+  index built before commit tracking.
 - `documentation_version` is the release whose fragments are returned; `null`
   means the fragments come from an unversioned working branch.
 - `grounding` verifies the query identifiers against the source of the release

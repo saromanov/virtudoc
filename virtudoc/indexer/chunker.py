@@ -17,6 +17,8 @@ class Chunk:
     token_est: int
     code_ratio: float
     lang: str = ""
+    start_line: int | None = None
+    end_line: int | None = None
 
 
 def _split_oversized(text: str, max_tokens: int) -> list[str]:
@@ -47,6 +49,32 @@ def _split_oversized(text: str, max_tokens: int) -> list[str]:
 
 _FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 _FENCE_RUN_RE = re.compile(r"`+")
+
+
+def _split_oversized_spans(block: Block, parts: list[str]) -> list[tuple[int, int]]:
+    """Source line span of every part produced by :func:`_split_oversized`."""
+    spans: list[tuple[int, int]] = []
+    cursor = 0
+    marker = f"{CONTINUATION_MARKER}\n\n"
+    for part in parts:
+        body = part[len(marker) :] if part.startswith(marker) else part
+        offset = block.text.find(body, cursor) if block.start_line > 0 else -1
+        if offset == -1:
+            spans.append((0, 0))
+            continue
+        start = block.start_line + block.text.count("\n", 0, offset)
+        spans.append((start, start + body.count("\n")))
+        cursor = offset + len(body)
+    return spans
+
+
+def _block_span(blocks: list[Block]) -> tuple[int | None, int | None]:
+    """First and last source line covered by the blocks; None when unknown."""
+    starts = [block.start_line for block in blocks if block.start_line > 0]
+    ends = [block.end_line for block in blocks if block.end_line > 0]
+    if not starts or not ends:
+        return None, None
+    return min(starts), max(ends)
 
 
 def _fence_closes(line: str, opening: str) -> bool:
@@ -180,6 +208,7 @@ class Chunker:
                 (block.lang for block in current_blocks if block.kind == "code" and block.lang),
                 "",
             )
+            start_line, end_line = _block_span(current_blocks)
             chunks.append(
                 Chunk(
                     heading_path=current_path,
@@ -188,6 +217,8 @@ class Chunker:
                     token_est=estimate_tokens(text),
                     code_ratio=round(code_chars / total_chars, 4) if total_chars else 0.0,
                     lang=lang,
+                    start_line=start_line,
+                    end_line=end_line,
                 )
             )
             prev_text = text
@@ -214,8 +245,11 @@ class Chunker:
                 continue
             if block.kind == "para" and estimate_tokens(block.text) > self.max_tokens:
                 part_budget = max(self.target, self.max_tokens - self.overlap)
-                for part in _split_oversized(block.text, part_budget):
-                    sub = Block("para", part)
+                parts = _split_oversized(block.text, part_budget)
+                for part, (start_line, end_line) in zip(
+                    parts, _split_oversized_spans(block, parts)
+                ):
+                    sub = Block("para", part, start_line=start_line, end_line=end_line)
                     if current_blocks and (current_tokens + estimate_tokens(part) > self.target):
                         start_new()
                     current_blocks.append(sub)

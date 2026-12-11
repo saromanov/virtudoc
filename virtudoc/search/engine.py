@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..db import fts_normalize
+from ..indexer.indexer import source_commit
 from ..tokens import (
     CYRILLIC_CHARS_PER_TOKEN,
     estimate_tokens,
@@ -34,6 +35,8 @@ class Snippet:
     score: float
     tokens: int
     source_rank: int = 1
+    lines: tuple[int, int] | None = None
+    commit: str | None = None
 
 
 @dataclass
@@ -181,6 +184,7 @@ def _fetch_candidates(
 ) -> list[sqlite3.Row]:
     sql = f"""
         SELECT c.id, c.heading_path, c.text, c.token_est, c.lang, c.library_id, d.rel_path,
+               c.start_line, c.end_line,
                bm25({table}) AS rank,
                COALESCE(
                    (SELECT ls.rank FROM library_sources ls
@@ -441,7 +445,31 @@ def _row_source_key(row: sqlite3.Row) -> str:
         return ""
 
 
+def _row_lines(row: sqlite3.Row) -> tuple[int, int] | None:
+    """Stored line range of the chunk; None for an index built before it."""
+    try:
+        start, end = row["start_line"], row["end_line"]
+    except (KeyError, IndexError):
+        return None
+    if start is None or end is None:
+        return None
+    return int(start), int(end)
+
+
+def _row_commit(
+    conn: sqlite3.Connection,
+    row: sqlite3.Row,
+    cache: dict[tuple[str, str, int], str | None],
+) -> str | None:
+    """Commit of the source the chunk was indexed from; None without git state."""
+    key = (row["library_id"], _row_source_key(row), _row_source_rank(row))
+    if key not in cache:
+        cache[key] = source_commit(conn, key[0], key[1], key[2])
+    return cache[key]
+
+
 def _page_snippets(
+    conn: sqlite3.Connection,
     scored: list[tuple[float, sqlite3.Row]],
     tokens: list[str],
     *,
@@ -462,6 +490,7 @@ def _page_snippets(
         return [], False
     cursor = 0
     snippets: list[Snippet] = []
+    commits: dict[tuple[str, str, int], str | None] = {}
     for current_page in range(1, page + 1):
         if current_page > 1 and cursor >= len(scored):
             snippets = []
@@ -490,6 +519,8 @@ def _page_snippets(
                     score=round(score, 4),
                     tokens=est,
                     source_rank=_row_source_rank(row),
+                    lines=_row_lines(row),
+                    commit=_row_commit(conn, row, commits),
                 )
             )
             cursor += 1
@@ -591,6 +622,7 @@ def search(
 
     result.total_matches = len(scored)
     result.snippets, result.has_more = _page_snippets(
+        conn,
         scored,
         tokens,
         page=page,
