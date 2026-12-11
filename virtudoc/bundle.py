@@ -1,0 +1,370 @@
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import os
+import shutil
+import sqlite3
+import tarfile
+import tempfile
+import time
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path, PurePosixPath
+
+from . import __version__
+from .config import Config, data_dir
+from .db import open_db, utc_now
+
+BUNDLE_SCHEMA = "virtudoc-bundle"
+BUNDLE_FORMAT = 1
+MANIFEST_MEMBER = "bundle.json"
+DB_MEMBER = "index.db"
+SOURCES_MEMBER = "sources"
+LARGE_SOURCES_BYTES = 1024**3
+
+
+class BundleError(RuntimeError):
+    pass
+
+
+@dataclass
+class BundleExport:
+    """Outcome of packing an index bundle."""
+
+    path: Path
+    libraries: int
+    db_bytes: int
+    bundle_bytes: int
+    include_sources: bool = False
+    source_libraries: int = 0
+    source_files: int = 0
+    source_bytes: int = 0
+    missing_sources: list[tuple[str, str]] = field(default_factory=list)
+
+
+@dataclass
+class BundleImport:
+    """Outcome of installing an index bundle."""
+
+    path: Path
+    version: str
+    libraries: int
+    backup: Path | None = None
+    sources_installed: int = 0
+    sources_root: Path | None = None
+    missing_sources: list[tuple[str, str]] = field(default_factory=list)
+    version_warning: str | None = None
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _safe_name(library_id: str) -> str:
+    return library_id.replace("/", "__").replace("\\", "__")
+
+
+def _snapshot_db(source: Path, target: Path) -> None:
+    """Copy a live database through the SQLite backup API into a plain file."""
+    src = sqlite3.connect(str(source))
+    try:
+        dst = sqlite3.connect(str(target))
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+    finally:
+        src.close()
+
+
+def _library_rows(conn: sqlite3.Connection) -> list[dict[str, object]]:
+    rows = conn.execute(
+        """
+        SELECT l.id, l.name, l.version, l.channel, l.source_path, l.description,
+               (SELECT COUNT(*) FROM documents d WHERE d.library_id = l.id) AS doc_count,
+               (SELECT COUNT(*) FROM chunks c WHERE c.library_id = l.id) AS chunk_count
+        FROM libraries l ORDER BY l.id
+        """
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def _pack_sources(tar: tarfile.TarFile, source: Path, member: str) -> tuple[int, int]:
+    files, total = 0, 0
+    for root, _dirs, names in os.walk(source, followlinks=False):
+        for name in sorted(names):
+            path = Path(root) / name
+            if path.is_symlink() or not path.is_file():
+                continue
+            arcname = f"{member}/{path.relative_to(source).as_posix()}"
+            tar.add(str(path), arcname=arcname, recursive=False)
+            files += 1
+            total += path.stat().st_size
+    return files, total
+
+
+def _write_manifest(tar: tarfile.TarFile, manifest: dict[str, object]) -> None:
+    payload = json.dumps(manifest, indent=2, ensure_ascii=False).encode("utf-8")
+    info = tarfile.TarInfo(MANIFEST_MEMBER)
+    info.size = len(payload)
+    info.mtime = int(time.time())
+    tar.addfile(info, io.BytesIO(payload))
+
+
+def export_bundle(cfg: Config, bundle: Path, *, include_sources: bool = False) -> BundleExport:
+    """Pack the index database and, optionally, library sources into a tarball."""
+    db_path = cfg.db_path
+    if not db_path.is_file():
+        raise BundleError(f"index database not found: {db_path}")
+    bundle = Path(bundle).expanduser()
+    bundle.parent.mkdir(parents=True, exist_ok=True)
+    result = BundleExport(
+        path=bundle, libraries=0, db_bytes=0, bundle_bytes=0, include_sources=include_sources
+    )
+    with tempfile.TemporaryDirectory(prefix="virtudoc-bundle-") as tmp:
+        snapshot = Path(tmp) / DB_MEMBER
+        _snapshot_db(db_path, snapshot)
+        conn = sqlite3.connect(str(snapshot))
+        conn.row_factory = sqlite3.Row
+        try:
+            libraries = _library_rows(conn)
+        finally:
+            conn.close()
+        db_bytes = snapshot.stat().st_size
+        db_sha = _sha256(snapshot)
+        sources: list[dict[str, object]] = []
+        with tarfile.open(bundle, "w:gz") as tar:
+            tar.add(str(snapshot), arcname=DB_MEMBER)
+            if include_sources:
+                for library in libraries:
+                    lib_id = str(library["id"])
+                    source = Path(str(library["source_path"]))
+                    if not source.is_dir():
+                        result.missing_sources.append((lib_id, str(source)))
+                        continue
+                    member = f"{SOURCES_MEMBER}/{_safe_name(lib_id)}"
+                    files, total = _pack_sources(tar, source, member)
+                    sources.append(
+                        {
+                            "library": lib_id,
+                            "path": member,
+                            "source_path": str(source),
+                            "files": files,
+                            "bytes": total,
+                        }
+                    )
+                    result.source_libraries += 1
+                    result.source_files += files
+                    result.source_bytes += total
+            manifest = {
+                "schema": BUNDLE_SCHEMA,
+                "format_version": BUNDLE_FORMAT,
+                "version": __version__,
+                "created_at": utc_now(),
+                "database": {"name": DB_MEMBER, "sha256": db_sha, "bytes": db_bytes},
+                "libraries": libraries,
+                "sources": sources,
+            }
+            _write_manifest(tar, manifest)
+    result.libraries = len(libraries)
+    result.db_bytes = db_bytes
+    result.bundle_bytes = bundle.stat().st_size
+    return result
+
+
+def _validate_member(member: tarfile.TarInfo) -> None:
+    name = PurePosixPath(member.name)
+    if name.is_absolute() or ".." in name.parts:
+        raise BundleError(f"unsafe path in bundle: {member.name}")
+    if member.isdir():
+        return
+    if not member.isfile():
+        raise BundleError(f"unsupported entry in bundle: {member.name}")
+
+
+def _extract(bundle: Path, root: Path) -> None:
+    try:
+        with tarfile.open(bundle, "r:gz") as tar:
+            members = tar.getmembers()
+            for member in members:
+                _validate_member(member)
+            for member in members:
+                if not member.isfile():
+                    continue
+                target = _safe_member(root, member.name)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                source = tar.extractfile(member)
+                if source is None:
+                    continue
+                with open(target, "wb") as fh:
+                    shutil.copyfileobj(source, fh)
+    except tarfile.TarError as exc:
+        raise BundleError(f"cannot read bundle {bundle}: {exc}") from exc
+
+
+def _safe_member(root: Path, name: str) -> Path:
+    base = root.resolve()
+    target = (base / name).resolve()
+    if target != base and base not in target.parents:
+        raise BundleError(f"unsafe path in bundle: {name}")
+    return target
+
+
+def _load_manifest(root: Path) -> dict[str, object]:
+    path = root / MANIFEST_MEMBER
+    if not path.is_file():
+        raise BundleError(f"bundle manifest not found: {MANIFEST_MEMBER}")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise BundleError(f"cannot parse {MANIFEST_MEMBER}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise BundleError(f"{MANIFEST_MEMBER} must contain an object")
+    if data.get("schema") != BUNDLE_SCHEMA:
+        raise BundleError(f"not a virtudoc index bundle: schema {data.get('schema')!r}")
+    return data
+
+
+def _check_integrity(path: Path) -> None:
+    conn = sqlite3.connect(str(path))
+    try:
+        conn.execute("PRAGMA query_only=ON")
+        row = conn.execute("PRAGMA integrity_check").fetchone()
+    finally:
+        conn.close()
+    if row is None or row[0] != "ok":
+        detail = row[0] if row else "no result"
+        raise BundleError(f"bundled index failed integrity check: {detail}")
+
+
+def _major(version: str) -> int | None:
+    head = version.split(".", 1)[0]
+    return int(head) if head.isdigit() else None
+
+
+def _version_warning(bundle_version: str) -> str | None:
+    bundle_major = _major(bundle_version)
+    current_major = _major(__version__)
+    if bundle_major is None or current_major is None:
+        return None
+    if bundle_major > current_major:
+        return (
+            f"bundle was written by virtudoc {bundle_version}, newer than {__version__}; continuing"
+        )
+    return None
+
+
+def _install_db(dest: Path, bundled: Path, timestamp: str) -> Path | None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    backup = None
+    if dest.is_file():
+        backup = dest.with_name(f"{dest.name}.bak-{timestamp}")
+        try:
+            _snapshot_db(dest, backup)
+        except sqlite3.Error:
+            shutil.copy2(dest, backup)
+    staging = dest.with_name(f"{dest.name}.importing")
+    shutil.copy2(bundled, staging)
+    for suffix in ("-wal", "-shm"):
+        stale = dest.with_name(dest.name + suffix)
+        if stale.exists():
+            stale.unlink()
+    os.replace(staging, dest)
+    return backup
+
+
+def _install_sources(
+    conn: sqlite3.Connection,
+    root: Path,
+    entries: list,
+    sources_root: Path,
+) -> int:
+    installed = 0
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        library_id = str(entry.get("library") or "")
+        member = str(entry.get("path") or "")
+        if not library_id or not member:
+            continue
+        source = _safe_member(root, member)
+        dest = sources_root / _safe_name(library_id)
+        if source.is_dir():
+            shutil.copytree(source, dest, dirs_exist_ok=True)
+        else:
+            dest.mkdir(parents=True, exist_ok=True)
+        conn.execute("UPDATE libraries SET source_path = ? WHERE id = ?", (str(dest), library_id))
+        installed += 1
+    conn.commit()
+    return installed
+
+
+def _missing_sources(conn: sqlite3.Connection) -> list[tuple[str, str]]:
+    missing = []
+    for row in conn.execute("SELECT id, source_path FROM libraries ORDER BY id"):
+        source = Path(row["source_path"])
+        if not source.is_dir():
+            missing.append((row["id"], str(source)))
+    return missing
+
+
+def import_bundle(cfg: Config, bundle: Path, *, sources_root: Path | None = None) -> BundleImport:
+    """Verify a bundle, replace the local index and restore what it carries."""
+    bundle = Path(bundle).expanduser()
+    if not bundle.is_file():
+        raise BundleError(f"bundle not found: {bundle}")
+    with tempfile.TemporaryDirectory(prefix="virtudoc-import-") as tmp:
+        root = Path(tmp)
+        _extract(bundle, root)
+        manifest = _load_manifest(root)
+        version = str(manifest.get("version") or "unknown")
+        database = manifest.get("database")
+        if not isinstance(database, dict):
+            raise BundleError(f"{MANIFEST_MEMBER} has no database entry")
+        db_name = str(database.get("name") or DB_MEMBER)
+        bundled_db = _safe_member(root, db_name)
+        if not bundled_db.is_file():
+            raise BundleError(f"bundled index not found: {db_name}")
+        expected = database.get("sha256")
+        if not expected:
+            raise BundleError(f"{MANIFEST_MEMBER} has no database checksum")
+        actual = _sha256(bundled_db)
+        if actual != expected:
+            raise BundleError(
+                f"checksum mismatch for the bundled index: "
+                f"expected {str(expected)[:12]}, got {actual[:12]}"
+            )
+        _check_integrity(bundled_db)
+        timestamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+        backup = _install_db(cfg.db_path, bundled_db, timestamp)
+        target_root = (
+            Path(sources_root).expanduser().resolve()
+            if sources_root is not None
+            else data_dir() / "sources"
+        )
+        entries = manifest.get("sources") or []
+        if not isinstance(entries, list):
+            entries = []
+        conn = open_db(cfg.db_path)
+        try:
+            installed = _install_sources(conn, root, entries, target_root)
+            libraries = conn.execute("SELECT COUNT(*) FROM libraries").fetchone()[0]
+            missing = _missing_sources(conn)
+        finally:
+            conn.close()
+    return BundleImport(
+        path=bundle,
+        version=version,
+        libraries=int(libraries),
+        backup=backup,
+        sources_installed=installed,
+        sources_root=target_root,
+        missing_sources=missing,
+        version_warning=_version_warning(version),
+    )

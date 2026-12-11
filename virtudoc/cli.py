@@ -774,6 +774,40 @@ def _note_toml(note: dict, dumps) -> str:
 def cmd_export(args: argparse.Namespace, cfg: Config) -> int:
     import json
 
+    if args.include_sources and not args.with_index:
+        print("error: --include-sources requires --with-index BUNDLE", file=sys.stderr)
+        return 1
+    if args.with_index:
+        from .bundle import LARGE_SOURCES_BYTES, BundleError, export_bundle
+
+        try:
+            result = export_bundle(cfg, Path(args.with_index), include_sources=args.include_sources)
+        except (BundleError, OSError, sqlite3.Error) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print(f"exported index bundle to {result.path}")
+        print(
+            f"libraries: {result.libraries}, database: {result.db_bytes} bytes, "
+            f"bundle: {result.bundle_bytes} bytes"
+        )
+        if result.include_sources:
+            print(
+                f"sources packed: {result.source_libraries} libraries, "
+                f"{result.source_files} files, {result.source_bytes} bytes"
+            )
+            if result.source_bytes > LARGE_SOURCES_BYTES:
+                print(
+                    f"warning: bundled sources are {result.source_bytes} bytes; "
+                    "the bundle may be too large to transfer conveniently",
+                    file=sys.stderr,
+                )
+            for lib_id, source in result.missing_sources:
+                print(
+                    f"warning: {lib_id}: source unavailable, packed without sources: {source}",
+                    file=sys.stderr,
+                )
+        return 0
+
     with _open(cfg) as conn:
         rows = list_libraries(conn)
         notes_by_name = _export_notes(conn)
@@ -855,6 +889,39 @@ def _restore_notes(conn: sqlite3.Connection, lib_id: str, entries: list) -> int:
 
 def cmd_import(args: argparse.Namespace, cfg: Config) -> int:
     import tomllib
+
+    if args.sources_root and not args.from_bundle:
+        print("error: --sources-root requires --from-bundle BUNDLE", file=sys.stderr)
+        return 1
+    if args.from_bundle:
+        from .bundle import BundleError, import_bundle
+
+        try:
+            result = import_bundle(
+                cfg,
+                Path(args.from_bundle),
+                sources_root=Path(args.sources_root) if args.sources_root else None,
+            )
+        except (BundleError, OSError, sqlite3.Error) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print(f"imported index bundle (virtudoc {result.version}): {result.libraries} libraries")
+        if result.version_warning:
+            print(f"warning: {result.version_warning}", file=sys.stderr)
+        if result.backup is not None:
+            print(f"previous index backed up to {result.backup}")
+        if result.sources_installed:
+            print(
+                f"installed sources for {result.sources_installed} libraries "
+                f"under {result.sources_root}"
+            )
+        for lib_id, source in result.missing_sources:
+            print(
+                f"warning: {lib_id}: source unavailable: {source} "
+                "(search works; reindex needs the sources)",
+                file=sys.stderr,
+            )
+        return 0
 
     path = Path(args.path) if args.path else data_dir() / "libraries.toml"
     if not path.is_file():
@@ -1130,10 +1197,30 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("export", help="dump the library list to a TOML setup file")
     p.add_argument("path", nargs="?", help="output file (default: ~/.virtudoc/libraries.toml)")
+    p.add_argument(
+        "--with-index",
+        metavar="BUNDLE",
+        help="pack the index database into a .tar.gz bundle for another machine",
+    )
+    p.add_argument(
+        "--include-sources",
+        action="store_true",
+        help="with --with-index, also pack each library's source directory",
+    )
     p.set_defaults(func=cmd_export)
 
     p = sub.add_parser("import", help="register and index libraries from a TOML setup file")
     p.add_argument("path", nargs="?", help="setup file (default: ~/.virtudoc/libraries.toml)")
+    p.add_argument(
+        "--from-bundle",
+        metavar="BUNDLE",
+        help="install an index bundle created by `virtudoc export --with-index`",
+    )
+    p.add_argument(
+        "--sources-root",
+        metavar="DIR",
+        help="with --from-bundle, unpack bundled sources under DIR (default: <data dir>/sources)",
+    )
     p.set_defaults(func=cmd_import)
 
     return parser
