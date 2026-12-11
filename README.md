@@ -48,6 +48,9 @@ through OIDC trusted publishing — no tokens are stored in the repository.
 
 ## Quick start
 
+Any directory of documentation files can be a source; git is optional and
+freshness then falls back to file snapshots.
+
 ```bash
 # Register a documentation directory and index it
 # (--version is optional: without it a release add is pinned from the project's
