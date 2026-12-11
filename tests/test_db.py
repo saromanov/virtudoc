@@ -79,6 +79,7 @@ def test_migrates_v1_db_adds_lang_column(home, tmp_path):
     migrated = open_db(path)
     columns = {row[1] for row in migrated.execute("PRAGMA table_info(chunks)")}
     assert "lang" in columns
+    assert {"start_line", "end_line"} <= columns
     assert migrated.execute("PRAGMA user_version").fetchone()[0] == 6
     version = migrated.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0]
     assert version == "6"
@@ -235,6 +236,25 @@ def test_fts_yo_normalization(conn):
         "SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH '\"объем\"'"
     ).fetchall()
     assert len(rows) == 1
+
+
+def test_chunk_line_columns_default_to_null(conn):
+    doc_id = _insert_document(conn)
+    chunk_id = insert_chunk(
+        conn,
+        document_id=doc_id,
+        library_id="local/demo",
+        heading_path="",
+        ord_=0,
+        text="без диапазона строк",
+        token_est=3,
+        code_ratio=0.0,
+    )
+    conn.commit()
+    row = conn.execute(
+        "SELECT start_line, end_line FROM chunks WHERE id = ?", (chunk_id,)
+    ).fetchone()
+    assert tuple(row) == (None, None)
 
 
 def test_delete_document_removes_fts_rows(conn):

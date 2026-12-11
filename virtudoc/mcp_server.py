@@ -362,6 +362,8 @@ def build_server(config: Config) -> MCPServer:
                         "heading_path": snippet.heading_path,
                         "source": snippet.source,
                         "source_rank": snippet.source_rank,
+                        "lines": list(snippet.lines) if snippet.lines else None,
+                        "commit": snippet.commit,
                         "text": snippet.text,
                         "score": snippet.score,
                     }
