@@ -20,7 +20,7 @@ from .db import open_db
 from .fetcher import ensure_pinned_checkout
 from .grounding import verify
 from .indexer.chunker import Chunker
-from .indexer.indexer import refresh_if_stale
+from .indexer.indexer import freshness_payload, refresh_if_stale
 from .logging_setup import get_logger
 from .notes import build_notes_payload
 from .payload import coverage_message, doc_payload
@@ -236,6 +236,7 @@ def build_server(config: Config) -> MCPServer:
             # index an agent is about to read (FR-1.6).
             if config.get_bool("index.auto_refresh"):
                 refresh_if_stale(conn, libraryId, chunker)
+            freshness = freshness_payload(conn, libraryId)
             checker = IdentifierChecker(conn, libraryId)
             warning = mismatch_payload(conn, libraryId, project_path=projectPath)
             grounding = _grounding_payload(conn, config, lib, query, projectPath)
@@ -266,6 +267,8 @@ def build_server(config: Config) -> MCPServer:
                     grounding=grounding,
                     library_id=libraryId,
                     documentation_version=lib["version"],
+                    source_changed_since_index=freshness["source_changed_since_index"],
+                    index_age_seconds=freshness["index_age_seconds"],
                     query=query,
                     context={"mode": "outline", "section": section},
                     coverage=coverage,
@@ -327,6 +330,8 @@ def build_server(config: Config) -> MCPServer:
                 grounding=grounding,
                 library_id=libraryId,
                 documentation_version=lib["version"],
+                source_changed_since_index=freshness["source_changed_since_index"],
+                index_age_seconds=freshness["index_age_seconds"],
                 query=query,
                 context={"page": result.page},
                 coverage=coverage,

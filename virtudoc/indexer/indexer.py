@@ -5,7 +5,7 @@ import json
 import re
 import sqlite3
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 from ..coverage import rebuild_library_symbols
@@ -16,6 +16,7 @@ from ..db import (
     refresh_source_fingerprint,
     utc_now,
 )
+from ..gitstate import cached_git_state, forget_git_state, git_state, remember_git_state
 from ..logging_setup import get_logger
 from .chunker import Chunker
 from .parsers import ParseError, parse_file
@@ -149,6 +150,43 @@ def _walk_snapshot(walked: WalkResult) -> dict:
         "max_mtime": max((walked_file.mtime for walked_file in walked.files), default=0.0),
         "size_sum": sum(walked_file.size for walked_file in walked.files),
     }
+
+
+@dataclass(frozen=True)
+class SourceState:
+    """Git state recorded at the end of the last indexing pass."""
+
+    commit: str
+    dirty: bool
+
+
+def load_source_state(conn: sqlite3.Connection, lib_id: str) -> SourceState | None:
+    """Git state recorded for a library, or None when none is stored."""
+    row = conn.execute(
+        "SELECT commit_hash, dirty FROM source_state WHERE library_id = ?", (lib_id,)
+    ).fetchone()
+    if row is None:
+        return None
+    return SourceState(commit=row["commit_hash"], dirty=bool(row["dirty"]))
+
+
+def _store_source_state(conn: sqlite3.Connection, lib_id: str, source: Path) -> None:
+    state = git_state(source)
+    if state is None:
+        conn.execute("DELETE FROM source_state WHERE library_id = ?", (lib_id,))
+    else:
+        commit, dirty = state
+        conn.execute(
+            "INSERT OR REPLACE INTO source_state (library_id, commit_hash, dirty, recorded_at)"
+            " VALUES (?, ?, ?, ?)",
+            (lib_id, commit, int(dirty), utc_now()),
+        )
+    remember_git_state(lib_id, source, state)
+
+
+def _state_moved(current: tuple[str, bool], stored: SourceState) -> bool:
+    commit, dirty = current
+    return commit != stored.commit or (dirty and not stored.dirty)
 
 
 def _drop_document(conn: sqlite3.Connection, document_id: int) -> None:
@@ -318,6 +356,8 @@ def delete_library(conn: sqlite3.Connection, name: str) -> None:
     conn.execute("DELETE FROM libraries WHERE id = ?", (lib_id,))
     conn.execute("DELETE FROM meta WHERE key = ?", (_failure_key(lib_id),))
     conn.execute("DELETE FROM meta WHERE key = ?", (_walk_key(lib_id),))
+    conn.execute("DELETE FROM source_state WHERE library_id = ?", (lib_id,))
+    forget_git_state(lib_id)
     conn.commit()
     logger.info("deleted library %s", lib_id)
 
@@ -460,6 +500,7 @@ def _index_library(
     _store_index_failures(conn, lib_id, failures)
     rebuild_library_symbols(conn, lib_id)
     refresh_source_fingerprint(conn, lib_id)
+    _store_source_state(conn, lib_id, source)
     conn.execute("UPDATE libraries SET updated_at = ? WHERE id = ?", (utc_now(), lib_id))
     return stats
 
@@ -519,6 +560,8 @@ def clear_library_index(conn: sqlite3.Connection, lib_id: str) -> None:
     """Drop every indexed document of a library, keeping registration and notes."""
     _clear_library_index(conn, lib_id)
     conn.execute("DELETE FROM meta WHERE key = ?", (_walk_key(lib_id),))
+    conn.execute("DELETE FROM source_state WHERE library_id = ?", (lib_id,))
+    forget_git_state(lib_id)
     refresh_source_fingerprint(conn, lib_id)
     conn.commit()
 
@@ -543,6 +586,29 @@ def reindex_library(
     return stats
 
 
+def _walk_changed(conn: sqlite3.Connection, lib_id: str, walked: WalkResult) -> bool:
+    """True when the current walk differs from the last indexing pass."""
+    stored_walk = load_source_walk(conn, lib_id)
+    if stored_walk is not None:
+        return _walk_snapshot(walked) != stored_walk
+    indexed_at = conn.execute(
+        "SELECT updated_at FROM libraries WHERE id = ?", (lib_id,)
+    ).fetchone()[0]
+    try:
+        indexed_ts = datetime.fromisoformat(indexed_at).timestamp()
+    except (TypeError, ValueError):
+        indexed_ts = 0.0
+    walked_paths = {walked_file.rel_path for walked_file in walked.files}
+    failed_now = load_index_failures(conn, lib_id) & walked_paths
+    document_count = conn.execute(
+        "SELECT COUNT(*) FROM documents WHERE library_id = ?", (lib_id,)
+    ).fetchone()[0]
+    if len(walked.files) != document_count + len(failed_now):
+        return True
+    latest = max((f.path.stat().st_mtime for f in walked.files if f.path.exists()), default=0.0)
+    return latest > indexed_ts
+
+
 def refresh_if_stale(
     conn: sqlite3.Connection,
     lib_id: str,
@@ -550,15 +616,15 @@ def refresh_if_stale(
 ) -> IndexStats | None:
     """Reindex the library when the source changed since the last indexing.
 
-    Cheap heuristic (no network, no content hashing): the current walk is
-    compared against the walk snapshot recorded at the start of the last
-    indexing pass — file count, newest mtime and total size. Comparing with
-    that snapshot instead of the end-of-pass ``updated_at`` keeps an edit
-    made while a pass was running visible to the next check. A size change
-    with an unchanged mtime is caught too; a same-size edit that also keeps
-    the mtime is undetected by design. Returns None when the index is fresh
-    or the lock is held by another process — a serving server must not fail
-    on this.
+    A git-backed source is compared by HEAD commit and dirty flag against the
+    state recorded at the end of the last pass: a new commit or a tree that
+    went dirty triggers a reindex, an untouched checkout never does. Any other
+    source falls back to the walk snapshot of the last pass — file count,
+    newest mtime and total size. Comparing with that snapshot instead of the
+    end-of-pass ``updated_at`` keeps an edit made while a pass was running
+    visible to the next check. No network. Returns None when the index is
+    fresh or the lock is held by another process — a serving server must not
+    fail on this.
     """
     row = conn.execute("SELECT source_path FROM libraries WHERE id = ?", (lib_id,)).fetchone()
     if row is None:
@@ -566,30 +632,57 @@ def refresh_if_stale(
     source = Path(row["source_path"])
     if not source.is_dir():
         return None
+    current = git_state(source)
+    stored = load_source_state(conn, lib_id)
+    if current is not None and stored is not None:
+        remember_git_state(lib_id, source, current)
+        if _state_moved(current, stored):
+            return _safe_index(conn, lib_id, chunker)
+        return None
     walked: WalkResult = walk_source(source)
-    stored_walk = load_source_walk(conn, lib_id)
-    if stored_walk is not None:
-        if _walk_snapshot(walked) != stored_walk:
-            return _safe_index(conn, lib_id, chunker)
-    else:
-        indexed_at = conn.execute(
-            "SELECT updated_at FROM libraries WHERE id = ?", (lib_id,)
-        ).fetchone()[0]
-        try:
-            indexed_ts = datetime.fromisoformat(indexed_at).timestamp()
-        except (TypeError, ValueError):
-            indexed_ts = 0.0
-        walked_paths = {walked_file.rel_path for walked_file in walked.files}
-        failed_now = load_index_failures(conn, lib_id) & walked_paths
-        document_count = conn.execute(
-            "SELECT COUNT(*) FROM documents WHERE library_id = ?", (lib_id,)
-        ).fetchone()[0]
-        if len(walked.files) != document_count + len(failed_now):
-            return _safe_index(conn, lib_id, chunker)
-        latest = max((f.path.stat().st_mtime for f in walked.files if f.path.exists()), default=0.0)
-        if latest > indexed_ts:
-            return _safe_index(conn, lib_id, chunker)
+    if _walk_changed(conn, lib_id, walked):
+        return _safe_index(conn, lib_id, chunker)
     return None
+
+
+def source_changed_since_index(conn: sqlite3.Connection, lib_id: str) -> bool:
+    """Read-only drift check used by the query path of ``get-library-docs``.
+
+    Uses the cached git state when the source is a git checkout, so a burst of
+    tool calls spawns at most one git pair per ``CACHE_TTL`` seconds. A source
+    without git falls back to the same walk comparison as
+    :func:`refresh_if_stale`.
+    """
+    row = conn.execute("SELECT source_path FROM libraries WHERE id = ?", (lib_id,)).fetchone()
+    if row is None:
+        return False
+    source = Path(row["source_path"])
+    if not source.is_dir():
+        return True
+    current = cached_git_state(lib_id, source)
+    stored = load_source_state(conn, lib_id)
+    if current is not None and stored is not None:
+        return _state_moved(current, stored)
+    return _walk_changed(conn, lib_id, walk_source(source))
+
+
+def freshness_payload(conn: sqlite3.Connection, lib_id: str) -> dict[str, object]:
+    """Drift flags served with every ``get-library-docs`` response.
+
+    ``source_changed_since_index`` says whether the source moved after the last
+    indexing pass; ``index_age_seconds`` is the age of the index, or None when
+    the stored timestamp is unreadable.
+    """
+    changed = source_changed_since_index(conn, lib_id)
+    age: int | None = None
+    row = conn.execute("SELECT updated_at FROM libraries WHERE id = ?", (lib_id,)).fetchone()
+    if row is not None:
+        try:
+            indexed = datetime.fromisoformat(row["updated_at"])
+            age = max(0, int((datetime.now(UTC) - indexed).total_seconds()))
+        except (TypeError, ValueError):
+            age = None
+    return {"source_changed_since_index": changed, "index_age_seconds": age}
 
 
 def _safe_index(conn: sqlite3.Connection, lib_id: str, chunker: Chunker) -> IndexStats | None:

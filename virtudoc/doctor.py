@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .config import Config, data_dir
 from .fetcher import PIN_FILE, read_pinned_branch
+from .gitstate import git_state
 from .indexer.indexer import load_index_failures
 from .notes import note_statuses
 from .tokens import estimate_tokens
@@ -85,6 +86,49 @@ def _warn_unstable_source(result: CheckResult, lib_id: str, source: Path) -> Non
         )
 
 
+def drift_entries(conn: sqlite3.Connection, libraries: list[sqlite3.Row]) -> list[dict[str, str]]:
+    """Compare each library's recorded git state with the current checkout.
+
+    One ``git_state`` call per library, bounded by its timeout. ``unknown``
+    marks a source without git, where the walk snapshot does the freshness
+    check instead.
+    """
+    stored = {
+        row["library_id"]: row
+        for row in conn.execute("SELECT library_id, commit_hash, dirty FROM source_state")
+    }
+    entries: list[dict[str, str]] = []
+    for lib in libraries:
+        current = git_state(Path(lib["source_path"]))
+        recorded = stored.get(lib["id"])
+        if current is None:
+            state = "unknown"
+        elif recorded is None or current[0] != recorded["commit_hash"]:
+            state = "moved"
+        elif current[1] and not recorded["dirty"]:
+            state = "dirty"
+        else:
+            state = "clean"
+        entries.append({"library": lib["id"], "state": state})
+    return entries
+
+
+def _report_drift(
+    result: CheckResult, conn: sqlite3.Connection, libraries: list[sqlite3.Row]
+) -> None:
+    result.info("drift:")
+    for entry in drift_entries(conn, libraries):
+        state = entry["state"]
+        if state == "moved":
+            result.warn(f"{entry['library']}: source moved since the last index — reindex it")
+        elif state == "dirty":
+            result.warn(f"{entry['library']}: working tree changed since the last index")
+        elif state == "clean":
+            result.ok(f"{entry['library']}: source matches the index")
+        else:
+            result.info(f"{entry['library']}: git state unknown (no git repository)")
+
+
 def run_doctor(conn: sqlite3.Connection, cfg: Config) -> CheckResult:
     result = CheckResult()
     base = data_dir()
@@ -154,6 +198,8 @@ def run_doctor(conn: sqlite3.Connection, cfg: Config) -> CheckResult:
             _warn_unstable_source(result, lib["id"], source)
         else:
             result.warn(f"{lib['id']}: source directory missing: {source}")
+
+    _report_drift(result, conn, libraries)
 
     links = conn.execute(
         """

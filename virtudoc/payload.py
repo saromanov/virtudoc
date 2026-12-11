@@ -60,11 +60,14 @@ def doc_payload(
     body_key: str,
     body: Any,
     trailing: dict[str, Any],
+    source_changed_since_index: bool = False,
+    index_age_seconds: int | None = None,
 ) -> dict[str, Any]:
     """Assemble the response in the documented key order (FR-9).
 
     `version_mismatch` → `grounding` → `library_id` → `documentation_version` →
-    `query` → mode/page/section →
+    `source_changed_since_index` → `index_age_seconds` → `query` →
+    mode/page/section →
     `coverage` → `missing_identifiers` → `unreturned_identifiers` →
     `message` → `notes_warning` → `notes` → `notes_omitted` →
     `snippets`/`sections` → totals.
@@ -76,6 +79,8 @@ def doc_payload(
         payload["grounding"] = grounding
     payload["library_id"] = library_id
     payload["documentation_version"] = documentation_version
+    payload["source_changed_since_index"] = source_changed_since_index
+    payload["index_age_seconds"] = index_age_seconds
     payload["query"] = query
     payload.update(context)
     payload["coverage"] = coverage.level
