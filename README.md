@@ -134,6 +134,50 @@ source path is missing on the target are reported by `import` as
 `source unavailable` and by `virtudoc doctor`; run `virtudoc update` only after
 the sources exist, or re-import a bundle built with `--include-sources`.
 
+## Private sources and secrets
+
+Indexing a private repository copies its text into the local index, and the
+snippets served to an MCP client become LLM context. Two tools keep that
+surface small.
+
+`virtudoc doctor --leaks` scans the chunks exactly as stored in the index and
+reports secret-shaped content: AWS access keys and secret assignments,
+`Authorization`/`Bearer` headers, `token`/`password`/`secret`/`api_key`
+assignments with plausible values, JWTs, PEM private key blocks, GitHub and
+Slack tokens, Google API keys and connection strings with embedded
+`user:password`. Findings are warnings: `doctor` exits 1 only with `--strict`.
+Placeholders such as `<your-token>`, `${VAULT_TOKEN}` or `changeme` are not
+reported.
+
+Output never contains the full secret. Every match is masked to its first
+12 characters plus `...`, together with the library id, the source file and
+the pattern name.
+
+Adjust the scan in `~/.virtudoc/config.toml`:
+
+```toml
+[leaks]
+extra_patterns = "INTERNAL-[0-9]{4},acme_[a-z0-9]{32}"
+disabled = "jwt,pem_private_key"
+```
+
+`extra_patterns` is a comma-separated list of regular expressions added to the
+built-ins; `disabled` switches built-ins off by name.
+
+Keep files out of the index entirely with `.virtudocignore` at the source
+root: one glob per line, `#` starts a comment. Matching follows the
+`.gitignore` style (`*`, `?`, `**`, leading `/` for the source root, trailing
+`/` for directories, `!` to re-include). Hidden files and directories are
+never indexed. `virtudoc add` prints a hint when the source root has a
+`.virtudocignore`, and the next `update` or `reindex` drops the excluded
+files from the index.
+
+```gitignore
+drafts/
+*.local.md
+secrets/
+```
+
 ## Offline by guarantee
 
 Every command and MCP tool except `virtudoc fetch` makes no outbound

@@ -35,6 +35,7 @@ DEFAULTS: dict[str, dict[str, object]] = {
         "http_token": None,
     },
     "log": {"level": "INFO"},
+    "leaks": {"extra_patterns": "", "disabled": ""},
 }
 
 _FLAT_DEFAULTS = {
