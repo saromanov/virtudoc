@@ -168,6 +168,13 @@ Fragments mode returns:
 
 ```json
 {
+  "grounding": {
+    "status": "code_contradicts",
+    "origin": "virtualenv",
+    "confirmed": ["issueModernToken"],
+    "absent": ["issueLegacyToken"],
+    "source_locations": { "issueModernToken": "auth/tokens.py:12" }
+  },
   "library_id": "local/mylib",
   "documentation_version": "1.2.0",
   "query": "authenticate request",
@@ -239,6 +246,22 @@ Fragments mode returns:
   [How search works](search.md#score-semantics).
 - `documentation_version` is the release whose fragments are returned; `null`
   means the fragments come from an unversioned working branch.
+- `grounding` verifies the query identifiers against the source of the release
+  resolved from the project's manifest or virtualenv. `grounding.status` is:
+  - `verified` — the symbols are in the installed source; use them freely;
+  - `code_contradicts` — identifiers in `grounding.absent` exist in the
+    documentation but not in the installed source. Never use them from
+    memory; tell the user instead. `grounding.source_locations` maps each
+    confirmed identifier to its file and line;
+  - `not_installed` — the dependency is not installed on this machine: fall
+    back to `documentation_version` only and say the installed release could
+    not be checked;
+  - `skipped` — the query had no checkable identifiers.
+
+  `grounding.origin` names the source that was searched (`virtualenv`,
+  `module_cache`, `vendor` or `node_modules`); `grounding.confirmed` lists the
+  identifiers found there. Respect coverage and grounding; never fill gaps
+  from memory.
 - When docs and project versions diverge (see
   [Version drift](versions.md)), the output starts with a
   `version_mismatch` block naming both versions and the manifest. Without
@@ -253,7 +276,8 @@ Fragments mode returns:
   library's top-level sections to help rephrase the query.
 - Exceeding the budget is not an error: the page ends before the next
   fragment, and a fragment larger than the whole budget is truncated.
-- Response keys keep a stable order: `version_mismatch` → `library_id` →
+- Response keys keep a stable order: `version_mismatch` → `grounding` →
+  `library_id` →
   `documentation_version` → `query` → `mode`/`page`/`section` → `coverage` →
   `missing_identifiers` → `unreturned_identifiers` → `message` →
   `notes_warning` → `notes` → `notes_omitted` → `snippets`/`sections` →

@@ -320,6 +320,19 @@ async def test_mcp_unknown_library_is_structured_error(home_index):
             assert "library not found" in result.content[0].text
 
 
+def test_get_docs_description_states_grounding_contract():
+    from virtudoc.mcp_server import GET_DOCS_DESCRIPTION
+
+    description = GET_DOCS_DESCRIPTION
+    for status in ("verified", "code_contradicts", "not_installed", "skipped"):
+        assert status in description
+    assert "never use them from memory" in description
+    assert "grounding.absent" in description
+    assert "grounding.source_locations" in description
+    assert "Respect coverage and grounding" in description
+    assert "documentation_version" in description
+
+
 def test_serve_startup_does_not_index_libraries(home, docs_dir):
     import virtudoc.mcp_server as mcp_server_module
 
