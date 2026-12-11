@@ -109,6 +109,7 @@ def _schema_ready(conn: sqlite3.Connection) -> bool:
         "note_symbols",
         "library_symbols",
         "project_links",
+        "symbol_map",
         "meta",
     }
     if not required <= names:
@@ -235,6 +236,15 @@ def init_schema(conn: sqlite3.Connection) -> None:
             manifest_path TEXT NOT NULL,
             dep_version TEXT,
             linked_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS symbol_map (
+            library_id TEXT NOT NULL,
+            dep_version TEXT NOT NULL,
+            symbol TEXT NOT NULL,
+            status TEXT NOT NULL,
+            location TEXT,
+            PRIMARY KEY (library_id, dep_version, symbol)
         );
 
         CREATE TABLE IF NOT EXISTS meta (

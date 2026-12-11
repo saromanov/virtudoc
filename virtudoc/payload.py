@@ -49,6 +49,7 @@ def coverage_message(coverage: Coverage, *, page: int, has_fragments: bool) -> s
 def doc_payload(
     warning: dict | None,
     *,
+    grounding: dict | None = None,
     library_id: str,
     documentation_version: str | None,
     query: str,
@@ -62,8 +63,8 @@ def doc_payload(
 ) -> dict[str, Any]:
     """Assemble the response in the documented key order (FR-9).
 
-    `version_mismatch` → `library_id` → `documentation_version` → `query` →
-    mode/page/section →
+    `version_mismatch` → `grounding` → `library_id` → `documentation_version` →
+    `query` → mode/page/section →
     `coverage` → `missing_identifiers` → `unreturned_identifiers` →
     `message` → `notes_warning` → `notes` → `notes_omitted` →
     `snippets`/`sections` → totals.
@@ -71,6 +72,8 @@ def doc_payload(
     payload: dict[str, Any] = {}
     if warning:
         payload["version_mismatch"] = warning
+    if grounding:
+        payload["grounding"] = grounding
     payload["library_id"] = library_id
     payload["documentation_version"] = documentation_version
     payload["query"] = query
