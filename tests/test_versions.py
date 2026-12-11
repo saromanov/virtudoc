@@ -14,7 +14,9 @@ from virtudoc.versions import (
     list_manifests,
     mismatch_payload,
     range_status,
+    resolve_environment_version,
     resolve_project_version,
+    resolve_vendor_version,
     unlink_library,
     version_status,
 )
@@ -88,6 +90,77 @@ def test_extract_from_go_mod(tmp_path):
     )
     assert extract_dep_version(manifest, "demo") == "v1.2.3"
     assert extract_dep_version(manifest, "other") is None
+
+
+def test_extract_from_go_work_merges_use_go_mods(tmp_path):
+    workspace = tmp_path / "workspace"
+    app = workspace / "app"
+    app.mkdir(parents=True)
+    (app / "go.mod").write_text(
+        "module example.com/app\n\nrequire github.com/acme/demo v1.2.3\n",
+        encoding="utf-8",
+    )
+    library = workspace / "libs" / "demo"
+    library.mkdir(parents=True)
+    (library / "go.mod").write_text(
+        "module example.com/demo\n\nrequire golang.org/x/text v0.3.7\n",
+        encoding="utf-8",
+    )
+    manifest = workspace / "go.work"
+    manifest.write_text("go 1.22\n\nuse (\n\t./app\n\t./libs/demo\n)\n", encoding="utf-8")
+    assert extract_dependencies(manifest) == {"demo": "v1.2.3", "text": "v0.3.7"}
+    assert extract_dep_version(manifest, "absent") is None
+
+
+def test_extract_from_go_work_replace_to_module_version(tmp_path):
+    manifest = tmp_path / "go.work"
+    manifest.write_text(
+        "go 1.22\n\nreplace example.com/old => example.com/new v1.5.0\n",
+        encoding="utf-8",
+    )
+    assert extract_dependency_specs(manifest) == {"new": "v1.5.0"}
+    assert extract_dependencies(manifest) == {"new": "v1.5.0"}
+
+
+def test_extract_from_go_work_replace_to_local_path(tmp_path):
+    manifest = tmp_path / "go.work"
+    manifest.write_text(
+        "go 1.22\n\nreplace (\n\texample.com/legacy => ./local/legacy\n)\n",
+        encoding="utf-8",
+    )
+    assert extract_dependency_specs(manifest) == {"legacy": "local"}
+    assert extract_dependencies(manifest) == {"legacy": None}
+
+
+def test_extract_from_go_work_ignores_directives(tmp_path):
+    manifest = tmp_path / "go.work"
+    manifest.write_text("go 1.22\n\ntoolchain go1.22.1\n", encoding="utf-8")
+    assert extract_dependencies(manifest) == {}
+
+
+def test_extract_from_go_work_tolerates_missing_use_dirs(tmp_path):
+    manifest = tmp_path / "go.work"
+    manifest.write_text("go 1.22\n\nuse ./missing\n", encoding="utf-8")
+    assert extract_dependencies(manifest) == {}
+
+
+def test_go_work_wins_over_go_mod(tmp_path):
+    (tmp_path / "go.mod").write_text(
+        "module example.com/app\n\nrequire github.com/acme/demo v1.0.0\n",
+        encoding="utf-8",
+    )
+    project = tmp_path / "app"
+    project.mkdir()
+    (project / "go.mod").write_text(
+        "module example.com/app\n\nrequire github.com/acme/demo v2.0.0\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "go.work").write_text("go 1.22\n\nuse ./app\n", encoding="utf-8")
+    assert detect_manifest(tmp_path).name == "go.work"
+    resolved = resolve_project_version(tmp_path, "demo")
+    assert resolved is not None
+    assert resolved.version == "v2.0.0"
+    assert resolved.manifest_path.name == "go.work"
 
 
 def test_extract_from_poetry_pyproject(tmp_path):
@@ -660,3 +733,83 @@ def test_mismatch_payload_range_survives_the_link(conn, docs_dir, tmp_path):
     info = link_library(conn, lib_id, project)
     assert info.dep_version == "2.0"
     assert mismatch_payload(conn, lib_id) is None
+
+
+def _fake_venv(root, distributions, name=".venv", python="python3.12"):
+    venv = root / name
+    site_packages = venv / "lib" / python / "site-packages"
+    site_packages.mkdir(parents=True)
+    (venv / "pyvenv.cfg").write_text("home = /usr/bin\n", encoding="utf-8")
+    for package, version in distributions.items():
+        dist_info = site_packages / f"{package.replace('-', '_')}-{version}.dist-info"
+        dist_info.mkdir()
+        (dist_info / "METADATA").write_text(
+            f"Metadata-Version: 2.1\nName: {package}\nVersion: {version}\n",
+            encoding="utf-8",
+        )
+    return venv, site_packages
+
+
+@pytest.mark.parametrize("name", [".venv", "venv"])
+def test_resolve_environment_version_reads_the_project_venv(tmp_path, monkeypatch, name):
+    monkeypatch.delenv("VIRTUAL_ENV", raising=False)
+    _, site_packages = _fake_venv(tmp_path, {"Demo-Tool": "2.4.0"}, name=name)
+    resolved = resolve_environment_version(tmp_path, "demo_tool")
+    assert resolved is not None
+    assert resolved.version == "2.4.0"
+    assert resolved.dependency_name == "Demo-Tool"
+    assert resolved.manifest_path == site_packages
+    assert resolved.spec is None
+
+
+def test_resolve_environment_version_uses_virtual_env(tmp_path, monkeypatch):
+    venv, site_packages = _fake_venv(tmp_path / "elsewhere", {"demo": "1.9.0"})
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.setenv("VIRTUAL_ENV", str(venv))
+    resolved = resolve_environment_version(project, "demo")
+    assert resolved is not None
+    assert resolved.version == "1.9.0"
+    assert resolved.manifest_path == site_packages
+
+
+def test_resolve_environment_version_none_without_a_venv(tmp_path, monkeypatch):
+    monkeypatch.delenv("VIRTUAL_ENV", raising=False)
+    assert resolve_environment_version(tmp_path, "demo") is None
+
+
+def test_resolve_environment_version_requires_pyvenv_cfg(tmp_path, monkeypatch):
+    monkeypatch.delenv("VIRTUAL_ENV", raising=False)
+    (tmp_path / ".venv" / "lib" / "python3.12" / "site-packages").mkdir(parents=True)
+    assert resolve_environment_version(tmp_path, "demo") is None
+
+
+def test_resolve_environment_version_none_when_package_is_absent(tmp_path, monkeypatch):
+    monkeypatch.delenv("VIRTUAL_ENV", raising=False)
+    _fake_venv(tmp_path, {"other": "1.0.0"})
+    assert resolve_environment_version(tmp_path, "demo") is None
+
+
+def test_resolve_vendor_version_reads_modules_txt(tmp_path):
+    vendor = tmp_path / "vendor"
+    vendor.mkdir()
+    (vendor / "modules.txt").write_text(
+        "# github.com/acme/demo v1.4.2\n"
+        "## explicit; go 1.21\n"
+        "github.com/acme/demo/pkg\n"
+        "# golang.org/x/text v0.3.7\n",
+        encoding="utf-8",
+    )
+    resolved = resolve_vendor_version(tmp_path, "demo")
+    assert resolved is not None
+    assert resolved.version == "v1.4.2"
+    assert resolved.dependency_name == "demo"
+    assert resolved.manifest_path == vendor
+    assert resolved.spec is None
+    assert resolve_vendor_version(tmp_path, "absent") is None
+
+
+def test_resolve_vendor_version_none_without_modules_txt(tmp_path):
+    (tmp_path / "vendor").mkdir()
+    assert resolve_vendor_version(tmp_path, "demo") is None
+    assert resolve_vendor_version(tmp_path / "missing", "demo") is None
