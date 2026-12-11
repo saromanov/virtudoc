@@ -108,6 +108,49 @@ def _store_index_failures(conn: sqlite3.Connection, lib_id: str, failures: set[s
         conn.execute("DELETE FROM meta WHERE key = ?", (key,))
 
 
+_WALK_META_PREFIX = "source_walk:"
+
+
+def _walk_key(lib_id: str) -> str:
+    return f"{_WALK_META_PREFIX}{lib_id}"
+
+
+def load_source_walk(conn: sqlite3.Connection, lib_id: str) -> dict | None:
+    """Walk snapshot recorded at the start of the last indexing pass."""
+    row = conn.execute("SELECT value FROM meta WHERE key = ?", (_walk_key(lib_id),)).fetchone()
+    if row is None:
+        return None
+    try:
+        data = json.loads(row[0])
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    try:
+        return {
+            "count": int(data["count"]),
+            "max_mtime": float(data["max_mtime"]),
+            "size_sum": int(data["size_sum"]),
+        }
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _store_source_walk(conn: sqlite3.Connection, lib_id: str, stats: dict) -> None:
+    conn.execute(
+        "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+        (_walk_key(lib_id), json.dumps(stats)),
+    )
+
+
+def _walk_snapshot(walked: WalkResult) -> dict:
+    return {
+        "count": len(walked.files),
+        "max_mtime": max((walked_file.mtime for walked_file in walked.files), default=0.0),
+        "size_sum": sum(walked_file.size for walked_file in walked.files),
+    }
+
+
 def _drop_document(conn: sqlite3.Connection, document_id: int) -> None:
     delete_document_chunks(conn, document_id)
     conn.execute("DELETE FROM documents WHERE id = ?", (document_id,))
@@ -274,6 +317,7 @@ def delete_library(conn: sqlite3.Connection, name: str) -> None:
     delete_library_chunks_fts(conn, lib_id)
     conn.execute("DELETE FROM libraries WHERE id = ?", (lib_id,))
     conn.execute("DELETE FROM meta WHERE key = ?", (_failure_key(lib_id),))
+    conn.execute("DELETE FROM meta WHERE key = ?", (_walk_key(lib_id),))
     conn.commit()
     logger.info("deleted library %s", lib_id)
 
@@ -332,6 +376,7 @@ def _index_library(
         raise ValueError(f"source directory unavailable: {source}")
 
     walked: WalkResult = walk_source(source)
+    _store_source_walk(conn, lib_id, _walk_snapshot(walked))
     stats.skipped_files = walked.skipped_large
     for rel_path in walked.skipped_large:
         logger.warning("file over 5 MB, skipped: %s", rel_path)
@@ -473,6 +518,7 @@ def _clear_library_index(conn: sqlite3.Connection, lib_id: str) -> None:
 def clear_library_index(conn: sqlite3.Connection, lib_id: str) -> None:
     """Drop every indexed document of a library, keeping registration and notes."""
     _clear_library_index(conn, lib_id)
+    conn.execute("DELETE FROM meta WHERE key = ?", (_walk_key(lib_id),))
     refresh_source_fingerprint(conn, lib_id)
     conn.commit()
 
@@ -504,10 +550,15 @@ def refresh_if_stale(
 ) -> IndexStats | None:
     """Reindex the library when the source changed since the last indexing.
 
-    Cheap heuristic (no network, no hashing): a difference in file count
-    or a source file modified after the last indexed_at triggers a full
-    incremental pass. Returns None when the index is fresh or the lock is
-    held by another process — a serving server must not fail on this.
+    Cheap heuristic (no network, no content hashing): the current walk is
+    compared against the walk snapshot recorded at the start of the last
+    indexing pass — file count, newest mtime and total size. Comparing with
+    that snapshot instead of the end-of-pass ``updated_at`` keeps an edit
+    made while a pass was running visible to the next check. A size change
+    with an unchanged mtime is caught too; a same-size edit that also keeps
+    the mtime is undetected by design. Returns None when the index is fresh
+    or the lock is held by another process — a serving server must not fail
+    on this.
     """
     row = conn.execute("SELECT source_path FROM libraries WHERE id = ?", (lib_id,)).fetchone()
     if row is None:
@@ -515,24 +566,29 @@ def refresh_if_stale(
     source = Path(row["source_path"])
     if not source.is_dir():
         return None
-    indexed_at = conn.execute(
-        "SELECT updated_at FROM libraries WHERE id = ?", (lib_id,)
-    ).fetchone()[0]
-    try:
-        indexed_ts = datetime.fromisoformat(indexed_at).timestamp()
-    except (TypeError, ValueError):
-        indexed_ts = 0.0
     walked: WalkResult = walk_source(source)
-    walked_paths = {walked_file.rel_path for walked_file in walked.files}
-    failed_now = load_index_failures(conn, lib_id) & walked_paths
-    document_count = conn.execute(
-        "SELECT COUNT(*) FROM documents WHERE library_id = ?", (lib_id,)
-    ).fetchone()[0]
-    if len(walked.files) != document_count + len(failed_now):
-        return _safe_index(conn, lib_id, chunker)
-    latest = max((f.path.stat().st_mtime for f in walked.files if f.path.exists()), default=0.0)
-    if latest > indexed_ts:
-        return _safe_index(conn, lib_id, chunker)
+    stored_walk = load_source_walk(conn, lib_id)
+    if stored_walk is not None:
+        if _walk_snapshot(walked) != stored_walk:
+            return _safe_index(conn, lib_id, chunker)
+    else:
+        indexed_at = conn.execute(
+            "SELECT updated_at FROM libraries WHERE id = ?", (lib_id,)
+        ).fetchone()[0]
+        try:
+            indexed_ts = datetime.fromisoformat(indexed_at).timestamp()
+        except (TypeError, ValueError):
+            indexed_ts = 0.0
+        walked_paths = {walked_file.rel_path for walked_file in walked.files}
+        failed_now = load_index_failures(conn, lib_id) & walked_paths
+        document_count = conn.execute(
+            "SELECT COUNT(*) FROM documents WHERE library_id = ?", (lib_id,)
+        ).fetchone()[0]
+        if len(walked.files) != document_count + len(failed_now):
+            return _safe_index(conn, lib_id, chunker)
+        latest = max((f.path.stat().st_mtime for f in walked.files if f.path.exists()), default=0.0)
+        if latest > indexed_ts:
+            return _safe_index(conn, lib_id, chunker)
     return None
 
 
