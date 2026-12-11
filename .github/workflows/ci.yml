@@ -32,6 +32,9 @@ jobs:
       - name: Tests
         run: pytest -q --cov=virtudoc --cov-report=term-missing --cov-report=xml
 
+      - name: Offline guarantee
+        run: pytest tests/test_offline.py -q
+
       - name: Upload coverage to Codecov
         if: matrix.python-version == '3.14'
         uses: codecov/codecov-action@v5

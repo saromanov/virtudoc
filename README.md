@@ -102,6 +102,14 @@ virtudoc export            # dump libraries, descriptions and notes to ~/.virtud
 virtudoc import            # register and index everything from the file, notes included
 ```
 
+## Offline by guarantee
+
+Every command and MCP tool except `virtudoc fetch` makes no outbound
+connections. `tests/test_offline.py` enforces that promise: it runs the whole
+CLI and both MCP tools in-process with outbound sockets blocked (loopback and
+UNIX sockets stay allowed for local servers), and checks that `fetch` is the
+only code path that reaches the network.
+
 ## Connect your agent
 
 Run the MCP server and register it in your agent's config. The server speaks

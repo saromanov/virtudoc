@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import ipaddress
+import socket
+
 import pytest
 
 from virtudoc.config import DATA_DIR_ENV
@@ -83,3 +86,60 @@ def indexed(conn, docs_dir):
     lib_id = add_library(conn, docs_dir, "demo", version="1.0")
     stats = index_library(conn, lib_id, Chunker())
     return lib_id, stats
+
+
+BLOCKED_NETWORK_MESSAGE = "outbound network disabled in tests"
+
+_LOOPBACK_NAMES = frozenset({"localhost"})
+
+
+def _is_loopback_host(host: object) -> bool:
+    """True for a bind host or a name that resolves to the local machine."""
+    if host is None:
+        return True
+    if not isinstance(host, str):
+        return False
+    if host.lower() in _LOOPBACK_NAMES:
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _is_loopback_address(address: object) -> bool:
+    if not isinstance(address, tuple) or not address:
+        return False
+    return _is_loopback_host(address[0])
+
+
+def _install_network_guard(monkeypatch) -> None:
+    """Patch outbound socket entry points; loopback and AF_UNIX keep working."""
+    real_connect = socket.socket.connect
+    real_create_connection = socket.create_connection
+    real_getaddrinfo = socket.getaddrinfo
+
+    def guarded_connect(sock, address, *args, **kwargs):
+        if sock.family == socket.AF_UNIX or _is_loopback_address(address):
+            return real_connect(sock, address, *args, **kwargs)
+        raise RuntimeError(BLOCKED_NETWORK_MESSAGE)
+
+    def guarded_create_connection(address, *args, **kwargs):
+        if _is_loopback_address(address):
+            return real_create_connection(address, *args, **kwargs)
+        raise RuntimeError(BLOCKED_NETWORK_MESSAGE)
+
+    def guarded_getaddrinfo(host, port, *args, **kwargs):
+        if _is_loopback_host(host):
+            return real_getaddrinfo(host, port, *args, **kwargs)
+        raise RuntimeError(BLOCKED_NETWORK_MESSAGE)
+
+    monkeypatch.setattr(socket.socket, "connect", guarded_connect)
+    monkeypatch.setattr(socket, "create_connection", guarded_create_connection)
+    monkeypatch.setattr(socket, "getaddrinfo", guarded_getaddrinfo)
+
+
+@pytest.fixture
+def blocked_network(monkeypatch):
+    """Fail every outbound connection attempt; loopback and UNIX sockets pass."""
+    _install_network_guard(monkeypatch)
