@@ -102,6 +102,38 @@ virtudoc export            # dump libraries, descriptions and notes to ~/.virtud
 virtudoc import            # register and index everything from the file, notes included
 ```
 
+## Air-gapped index transfer
+
+Moving only `libraries.toml` reindexes the documentation on the target machine.
+When the target has no network and no access to the source directories, ship the
+built index instead:
+
+```bash
+# On the source machine: pack the database, notes included
+virtudoc export --with-index virtudoc-index.tar.gz
+
+# Also pack every library's source directory (needed for `update` and `reindex`)
+virtudoc export --with-index virtudoc-index.tar.gz --include-sources
+
+# Copy the bundle by any offline medium, then on the target machine
+virtudoc import --from-bundle virtudoc-index.tar.gz
+
+# Bundled sources land in <data dir>/sources by default; override the location
+virtudoc import --from-bundle virtudoc-index.tar.gz --sources-root /opt/docs
+```
+
+The bundle is a `.tar.gz` with a `bundle.json` manifest (schema, virtudoc
+version, library summary and the database sha256), the index database and,
+with `--include-sources`, one `sources/<library id>/` directory per library.
+Import verifies the manifest and the checksum, runs `PRAGMA integrity_check`,
+backs up the previous database to `index.db.bak-<timestamp>`, then swaps it in.
+Files in the data directory that the bundle does not carry stay untouched.
+
+Search works from the imported index without the sources. Libraries whose
+source path is missing on the target are reported by `import` as
+`source unavailable` and by `virtudoc doctor`; run `virtudoc update` only after
+the sources exist, or re-import a bundle built with `--include-sources`.
+
 ## Offline by guarantee
 
 Every command and MCP tool except `virtudoc fetch` makes no outbound
