@@ -3,6 +3,7 @@ import sqlite3
 import pytest
 
 from virtudoc.db import (
+    _schema_ready,
     connect,
     delete_document_chunks,
     delete_library_chunks_fts,
@@ -87,6 +88,57 @@ def test_migrates_v1_db_adds_lang_column(home, tmp_path):
 
     fresh = open_db(path)
     fresh.close()
+
+
+def test_migrates_v6_db_missing_chunk_line_columns(tmp_path):
+    path = tmp_path / "v6-lines.db"
+    connection = open_db(path)
+    connection.execute("DROP TABLE chunks")
+    connection.execute(
+        """
+        CREATE TABLE chunks (
+            id INTEGER PRIMARY KEY,
+            document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+            library_id TEXT NOT NULL,
+            heading_path TEXT NOT NULL DEFAULT '',
+            ord INTEGER NOT NULL,
+            text TEXT NOT NULL,
+            token_est INTEGER NOT NULL,
+            code_ratio REAL NOT NULL DEFAULT 0,
+            lang TEXT NOT NULL DEFAULT ''
+        )
+        """
+    )
+    connection.execute("PRAGMA user_version=6")
+    connection.commit()
+    connection.close()
+
+    migrated = open_db(path)
+    columns = {row[1] for row in migrated.execute("PRAGMA table_info(chunks)")}
+    assert {"lang", "start_line", "end_line"} <= columns
+    assert _schema_ready(migrated)
+    doc_id = _insert_document(migrated)
+    chunk_id = insert_chunk(
+        migrated,
+        document_id=doc_id,
+        library_id="local/demo",
+        heading_path="",
+        ord_=0,
+        text="диапазон строк",
+        token_est=3,
+        code_ratio=0.0,
+        start_line=3,
+        end_line=4,
+    )
+    migrated.commit()
+    row = migrated.execute(
+        "SELECT start_line, end_line FROM chunks WHERE id = ?", (chunk_id,)
+    ).fetchone()
+    assert tuple(row) == (3, 4)
+    migrated.close()
+
+    reopened = open_db(path)
+    reopened.close()
 
 
 def test_migrates_v4_db_adds_library_channel(home, tmp_path):
