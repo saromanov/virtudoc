@@ -11,6 +11,7 @@ from .config import Config, data_dir
 from .fetcher import PIN_FILE, read_pinned_branch
 from .gitstate import git_state
 from .indexer.indexer import load_index_failures
+from .leaks import scan_index
 from .notes import note_statuses
 from .tokens import estimate_tokens
 from .versions import dependency_status, extract_dep_spec, extract_dep_version, version_status
@@ -129,7 +130,21 @@ def _report_drift(
             result.info(f"{entry['library']}: git state unknown (no git repository)")
 
 
-def run_doctor(conn: sqlite3.Connection, cfg: Config) -> CheckResult:
+def _report_leaks(result: CheckResult, conn: sqlite3.Connection, cfg: Config) -> None:
+    """Report secret-shaped content in the indexed chunks; excerpts stay masked."""
+    result.info("leaks:")
+    findings = scan_index(conn, cfg)
+    if not findings:
+        result.ok("no secrets found in the indexed chunks")
+        return
+    for finding in findings:
+        result.warning(
+            f"{finding.library_id}: possible secret ({finding.pattern}) "
+            f"in {finding.rel_path}: {finding.excerpt}"
+        )
+
+
+def run_doctor(conn: sqlite3.Connection, cfg: Config, leaks: bool = False) -> CheckResult:
     result = CheckResult()
     base = data_dir()
     result.info(f"data directory: {base}")
@@ -208,6 +223,8 @@ def run_doctor(conn: sqlite3.Connection, cfg: Config) -> CheckResult:
             result.warn(f"{lib['id']}: source directory missing: {source}")
 
     _report_drift(result, conn, libraries)
+    if leaks:
+        _report_leaks(result, conn, cfg)
 
     links = conn.execute(
         """

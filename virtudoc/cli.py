@@ -28,6 +28,7 @@ from .indexer.indexer import (
     remove_library_source,
     update_all,
 )
+from .indexer.walker import IGNORE_FILE
 from .logging_setup import setup_logging
 from .notes import (
     ANCHOR_LIBRARY,
@@ -116,6 +117,9 @@ def cmd_add(args: argparse.Namespace, cfg: Config) -> int:
         print(f"version pinned from {version_source}: {version}")
     print(stats.summary())
     _print_skipped(stats.skipped_files)
+    source = Path(args.path)
+    if (source / IGNORE_FILE).is_file():
+        print(f"using ignore rules from {source / IGNORE_FILE}")
     if args.agents_hint:
         if not _print_agents_hint(Path.cwd()):
             return 1
@@ -736,7 +740,7 @@ def cmd_mcp_config(args: argparse.Namespace, cfg: Config) -> int:
 
 def cmd_doctor(args: argparse.Namespace, cfg: Config) -> int:
     with _open(cfg) as conn:
-        result = run_doctor(conn, cfg)
+        result = run_doctor(conn, cfg, leaks=bool(getattr(args, "leaks", False)))
     print("virtudoc doctor")
     for line in result.lines:
         print(line)
@@ -1239,7 +1243,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--strict",
         action="store_true",
-        help="exit 1 when stale notes exist (for CI and pre-commit)",
+        help="exit 1 when stale notes or secret findings exist (for CI and pre-commit)",
+    )
+    p.add_argument(
+        "--leaks",
+        action="store_true",
+        help="scan the indexed chunks for secret-shaped content (masked output)",
     )
     p.set_defaults(func=cmd_doctor)
 
