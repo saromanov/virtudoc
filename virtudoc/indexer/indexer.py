@@ -28,6 +28,8 @@ _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 CHANNELS = ("release", "branch")
 
+SOURCE_KINDS = ("repo", "site")
+
 
 class LibraryExistsError(Exception):
     pass
@@ -116,9 +118,19 @@ def _walk_key(lib_id: str) -> str:
     return f"{_WALK_META_PREFIX}{lib_id}"
 
 
-def load_source_walk(conn: sqlite3.Connection, lib_id: str) -> dict | None:
+def _source_walk_key(lib_id: str, source: Path | None = None) -> str:
+    if source is None:
+        return _walk_key(lib_id)
+    return f"{_WALK_META_PREFIX}{lib_id}|{source}"
+
+
+def load_source_walk(
+    conn: sqlite3.Connection, lib_id: str, source: Path | None = None
+) -> dict | None:
     """Walk snapshot recorded at the start of the last indexing pass."""
-    row = conn.execute("SELECT value FROM meta WHERE key = ?", (_walk_key(lib_id),)).fetchone()
+    row = conn.execute(
+        "SELECT value FROM meta WHERE key = ?", (_source_walk_key(lib_id, source),)
+    ).fetchone()
     if row is None:
         return None
     try:
@@ -137,10 +149,12 @@ def load_source_walk(conn: sqlite3.Connection, lib_id: str) -> dict | None:
         return None
 
 
-def _store_source_walk(conn: sqlite3.Connection, lib_id: str, stats: dict) -> None:
+def _store_source_walk(
+    conn: sqlite3.Connection, lib_id: str, stats: dict, source: Path | None = None
+) -> None:
     conn.execute(
         "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-        (_walk_key(lib_id), json.dumps(stats)),
+        (_source_walk_key(lib_id, source), json.dumps(stats)),
     )
 
 
@@ -189,6 +203,66 @@ def _state_moved(current: tuple[str, bool], stored: SourceState) -> bool:
     return commit != stored.commit or (dirty and not stored.dirty)
 
 
+def _source_state_key(lib_id: str, source: Path) -> str:
+    return f"source_state:{lib_id}|{source}"
+
+
+def _load_source_state_for(
+    conn: sqlite3.Connection, lib_id: str, source: Path, rank: int
+) -> SourceState | None:
+    """Recorded git state of one source of a library."""
+    if rank == 1:
+        return load_source_state(conn, lib_id)
+    row = conn.execute(
+        "SELECT value FROM meta WHERE key = ?", (_source_state_key(lib_id, source),)
+    ).fetchone()
+    if row is None:
+        return None
+    try:
+        data = json.loads(row[0])
+        return SourceState(commit=str(data["commit"]), dirty=bool(data["dirty"]))
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _git_cache_key(lib_id: str, source: Path, rank: int) -> str:
+    return lib_id if rank == 1 else f"{lib_id}|{source}"
+
+
+def _store_source_state_for(conn: sqlite3.Connection, lib_id: str, source: Path, rank: int) -> None:
+    if rank == 1:
+        _store_source_state(conn, lib_id, source)
+        return
+    state = git_state(source)
+    key = _source_state_key(lib_id, source)
+    if state is None:
+        conn.execute("DELETE FROM meta WHERE key = ?", (key,))
+    else:
+        conn.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+            (key, json.dumps({"commit": state[0], "dirty": state[1]})),
+        )
+    remember_git_state(_git_cache_key(lib_id, source, rank), source, state)
+
+
+def _drop_source_state(conn: sqlite3.Connection, lib_id: str, source: Path) -> None:
+    conn.execute("DELETE FROM meta WHERE key = ?", (_source_walk_key(lib_id, source),))
+    conn.execute("DELETE FROM meta WHERE key = ?", (_source_state_key(lib_id, source),))
+
+
+def _drop_secondary_meta(conn: sqlite3.Connection, lib_id: str) -> None:
+    for prefix in (f"{_WALK_META_PREFIX}{lib_id}|", f"source_state:{lib_id}|"):
+        conn.execute("DELETE FROM meta WHERE substr(key, 1, ?) = ?", (len(prefix), prefix))
+
+
+def _forget_source_states(conn: sqlite3.Connection, lib_id: str) -> None:
+    forget_git_state(lib_id)
+    for row in conn.execute(
+        "SELECT source_path FROM library_sources WHERE library_id = ?", (lib_id,)
+    ):
+        forget_git_state(f"{lib_id}|{row[0]}")
+
+
 def _drop_document(conn: sqlite3.Connection, document_id: int) -> None:
     delete_document_chunks(conn, document_id)
     conn.execute("DELETE FROM documents WHERE id = ?", (document_id,))
@@ -204,6 +278,47 @@ def validate_name(name: str) -> None:
 
 def _family_rows(conn: sqlite3.Connection, name: str) -> list[sqlite3.Row]:
     return conn.execute("SELECT * FROM libraries WHERE name = ? ORDER BY id", (name,)).fetchall()
+
+
+def _library_sources(conn: sqlite3.Connection, lib_id: str) -> list[tuple[Path, int]]:
+    """Primary source first, then secondary sources ordered by authority rank."""
+    row = conn.execute("SELECT source_path FROM libraries WHERE id = ?", (lib_id,)).fetchone()
+    if row is None:
+        raise LibraryNotFoundError(f"library not found: {lib_id}")
+    sources = [(Path(row["source_path"]), 1)]
+    for extra in conn.execute(
+        "SELECT source_path, rank FROM library_sources WHERE library_id = ?"
+        " ORDER BY rank, source_path",
+        (lib_id,),
+    ):
+        sources.append((Path(extra["source_path"]), int(extra["rank"])))
+    return sources
+
+
+def _secondary_paths(conn: sqlite3.Connection, lib_id: str) -> list[Path]:
+    return [
+        Path(row[0])
+        for row in conn.execute(
+            "SELECT source_path FROM library_sources WHERE library_id = ?", (lib_id,)
+        )
+    ]
+
+
+def _doc_key(source: Path | None, rel_path: str) -> str:
+    """Document identity inside a library; absolute for secondary sources."""
+    return rel_path if source is None else str(source / rel_path)
+
+
+def _doc_owned_by(rel_path: str, source: Path | None, secondaries: list[Path]) -> bool:
+    if source is not None:
+        return rel_path.startswith(f"{source}/")
+    return not any(rel_path.startswith(f"{other}/") for other in secondaries)
+
+
+def _owned_document_keys(conn: sqlite3.Connection, lib_id: str, source: Path | None) -> set[str]:
+    secondaries = _secondary_paths(conn, lib_id)
+    rows = conn.execute("SELECT rel_path FROM documents WHERE library_id = ?", (lib_id,)).fetchall()
+    return {row["rel_path"] for row in rows if _doc_owned_by(row["rel_path"], source, secondaries)}
 
 
 def _target_library_id(
@@ -353,9 +468,12 @@ def delete_library(conn: sqlite3.Connection, name: str) -> None:
     conn.execute("DELETE FROM note_anchors WHERE library_id = ?", (lib_id,))
     conn.execute("DELETE FROM library_symbols WHERE library_id = ?", (lib_id,))
     delete_library_chunks_fts(conn, lib_id)
+    _forget_source_states(conn, lib_id)
+    conn.execute("DELETE FROM library_sources WHERE library_id = ?", (lib_id,))
     conn.execute("DELETE FROM libraries WHERE id = ?", (lib_id,))
     conn.execute("DELETE FROM meta WHERE key = ?", (_failure_key(lib_id),))
     conn.execute("DELETE FROM meta WHERE key = ?", (_walk_key(lib_id),))
+    _drop_secondary_meta(conn, lib_id)
     conn.execute("DELETE FROM source_state WHERE library_id = ?", (lib_id,))
     forget_git_state(lib_id)
     conn.commit()
@@ -386,6 +504,8 @@ def list_libraries(conn: sqlite3.Connection) -> list[sqlite3.Row]:
         SELECT l.id, l.name, l.source_path, l.description, l.version, l.channel, l.updated_at,
                (SELECT COUNT(*) FROM documents d WHERE d.library_id = l.id) AS doc_count,
                (SELECT COUNT(*) FROM chunks c WHERE c.library_id = l.id) AS chunk_count,
+               (SELECT COUNT(*) FROM library_sources ls
+                WHERE ls.library_id = l.id) AS secondary_source_count,
                (SELECT COALESCE(SUM(LENGTH(c.text)), 0) FROM chunks c
                 WHERE c.library_id = l.id) AS index_bytes
         FROM libraries l ORDER BY l.id
@@ -402,22 +522,18 @@ def _begin_index(conn: sqlite3.Connection) -> None:
         ) from exc
 
 
-def _index_library(
+def _index_source(
     conn: sqlite3.Connection,
     lib_id: str,
+    source: Path,
+    rank: int,
+    secondaries: list[Path],
     chunker: Chunker,
-) -> IndexStats:
-    stats = IndexStats()
-    row = conn.execute("SELECT * FROM libraries WHERE id = ?", (lib_id,)).fetchone()
-    if row is None:
-        raise LibraryNotFoundError(f"library not found: {lib_id}")
-    source = Path(row["source_path"])
-    if not source.is_dir():
-        raise ValueError(f"source directory unavailable: {source}")
-
+    stats: IndexStats,
+) -> tuple[set[str], set[str]]:
     walked: WalkResult = walk_source(source)
-    _store_source_walk(conn, lib_id, _walk_snapshot(walked))
-    stats.skipped_files = walked.skipped_large
+    _store_source_walk(conn, lib_id, _walk_snapshot(walked), None if rank == 1 else source)
+    stats.skipped_files.extend(walked.skipped_large)
     for rel_path in walked.skipped_large:
         logger.warning("file over 5 MB, skipped: %s", rel_path)
 
@@ -425,18 +541,18 @@ def _index_library(
     failures: set[str] = set()
     for walked_file in walked.files:
         stats.processed += 1
-        rel_path = walked_file.rel_path
-        seen.add(rel_path)
+        key = _doc_key(None if rank == 1 else source, walked_file.rel_path)
+        seen.add(key)
         doc_row = conn.execute(
             "SELECT id, content_hash FROM documents WHERE library_id = ? AND rel_path = ?",
-            (lib_id, rel_path),
+            (lib_id, key),
         ).fetchone()
         try:
             content = walked_file.path.read_bytes()
         except OSError as exc:
             stats.errors += 1
-            failures.add(rel_path)
-            logger.error("failed to read %s: %s", rel_path, exc)
+            failures.add(key)
+            logger.error("failed to read %s: %s", key, exc)
             if doc_row:
                 _drop_document(conn, doc_row["id"])
             continue
@@ -450,8 +566,8 @@ def _index_library(
             chunks = chunker.chunk(parsed)
         except (ParseError, ValueError, UnicodeError) as exc:
             stats.errors += 1
-            failures.add(rel_path)
-            logger.error("parse error in %s: %s", rel_path, exc)
+            failures.add(key)
+            logger.error("parse error in %s: %s", key, exc)
             if doc_row:
                 # Never keep serving the previous revision of a file that
                 # no longer parses; the failure is reported by doctor.
@@ -469,7 +585,7 @@ def _index_library(
                           indexed_at = excluded.indexed_at
             RETURNING id
             """,
-            (lib_id, rel_path, parsed.title, digest, now),
+            (lib_id, key, parsed.title, digest, now),
         )
         document_id = int(cur.fetchone()[0])
         for chunk in chunks:
@@ -485,22 +601,51 @@ def _index_library(
                 lang=chunk.lang,
             )
         stats.changed += 1
-        logger.debug("indexed %s: %d chunks", rel_path, len(chunks))
+        logger.debug("indexed %s: %d chunks", key, len(chunks))
 
     stale = conn.execute(
         "SELECT id, rel_path FROM documents WHERE library_id = ?", (lib_id,)
     ).fetchall()
     for doc in stale:
-        if doc["rel_path"] not in seen:
-            _drop_document(conn, doc["id"])
-            stats.removed += 1
-            logger.debug("removed from index: %s", doc["rel_path"])
+        if doc["rel_path"] in seen:
+            continue
+        if not _doc_owned_by(doc["rel_path"], None if rank == 1 else source, secondaries):
+            continue
+        _drop_document(conn, doc["id"])
+        stats.removed += 1
+        logger.debug("removed from index: %s", doc["rel_path"])
+
+    _store_source_state_for(conn, lib_id, source, rank)
+    return seen, failures
+
+
+def _index_library(
+    conn: sqlite3.Connection,
+    lib_id: str,
+    chunker: Chunker,
+) -> IndexStats:
+    stats = IndexStats()
+    sources = _library_sources(conn, lib_id)
+    secondaries = [source for source, rank in sources if rank != 1]
+    seen: set[str] = set()
+    failures: set[str] = set()
+    for source, rank in sources:
+        if not source.is_dir():
+            if rank == 1:
+                raise ValueError(f"source directory unavailable: {source}")
+            stats.errors += 1
+            logger.error("secondary source unavailable: %s", source)
+            continue
+        source_seen, source_failures = _index_source(
+            conn, lib_id, source, rank, secondaries, chunker, stats
+        )
+        seen |= source_seen
+        failures |= source_failures
 
     failures &= seen
     _store_index_failures(conn, lib_id, failures)
     rebuild_library_symbols(conn, lib_id)
     refresh_source_fingerprint(conn, lib_id)
-    _store_source_state(conn, lib_id, source)
     conn.execute("UPDATE libraries SET updated_at = ? WHERE id = ?", (utc_now(), lib_id))
     return stats
 
@@ -550,6 +695,86 @@ def add_and_index_library(
     return lib_id, stats
 
 
+def add_library_source(
+    conn: sqlite3.Connection,
+    lib_id: str,
+    source: Path,
+    chunker: Chunker,
+    *,
+    rank: int = 2,
+    kind: str | None = None,
+) -> IndexStats:
+    """Register an additional documentation source and index the library again."""
+    row = conn.execute("SELECT source_path FROM libraries WHERE id = ?", (lib_id,)).fetchone()
+    if row is None:
+        raise LibraryNotFoundError(f"library not found: {lib_id}")
+    if rank < 2:
+        raise ValueError("secondary source rank must be 2 or greater; rank 1 is the primary source")
+    if kind is not None and kind not in SOURCE_KINDS:
+        raise ValueError(f"invalid source kind '{kind}': use 'repo' or 'site'")
+    source = Path(source).expanduser().resolve()
+    if not source.is_dir():
+        raise ValueError(f"source directory not found: {source}")
+    if source == Path(row["source_path"]):
+        raise ValueError(f"source is already the primary source: {source}")
+    _begin_index(conn)
+    try:
+        conn.execute(
+            """
+            INSERT INTO library_sources (library_id, source_path, rank, kind)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT (library_id, source_path)
+            DO UPDATE SET rank = excluded.rank, kind = excluded.kind
+            """,
+            (lib_id, str(source), rank, kind),
+        )
+        stats = _index_library(conn, lib_id, chunker)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return stats
+
+
+def remove_library_source(conn: sqlite3.Connection, lib_id: str, source: Path) -> bool:
+    """Unregister a secondary source and drop every document indexed from it."""
+    row = conn.execute("SELECT source_path FROM libraries WHERE id = ?", (lib_id,)).fetchone()
+    if row is None:
+        raise LibraryNotFoundError(f"library not found: {lib_id}")
+    source = Path(source).expanduser().resolve()
+    registered = conn.execute(
+        "SELECT 1 FROM library_sources WHERE library_id = ? AND source_path = ?",
+        (lib_id, str(source)),
+    ).fetchone()
+    if registered is None:
+        return False
+    _begin_index(conn)
+    try:
+        prefix = f"{source}/"
+        documents = conn.execute(
+            "SELECT id, rel_path FROM documents WHERE library_id = ?", (lib_id,)
+        ).fetchall()
+        for doc in documents:
+            if doc["rel_path"].startswith(prefix):
+                _drop_document(conn, doc["id"])
+        conn.execute(
+            "DELETE FROM library_sources WHERE library_id = ? AND source_path = ?",
+            (lib_id, str(source)),
+        )
+        failures = {key for key in load_index_failures(conn, lib_id) if not key.startswith(prefix)}
+        _store_index_failures(conn, lib_id, failures)
+        _drop_source_state(conn, lib_id, source)
+        forget_git_state(f"{lib_id}|{source}")
+        rebuild_library_symbols(conn, lib_id)
+        refresh_source_fingerprint(conn, lib_id)
+        conn.execute("UPDATE libraries SET updated_at = ? WHERE id = ?", (utc_now(), lib_id))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return True
+
+
 def _clear_library_index(conn: sqlite3.Connection, lib_id: str) -> None:
     delete_library_chunks_fts(conn, lib_id)
     conn.execute("DELETE FROM documents WHERE library_id = ?", (lib_id,))
@@ -560,8 +785,9 @@ def clear_library_index(conn: sqlite3.Connection, lib_id: str) -> None:
     """Drop every indexed document of a library, keeping registration and notes."""
     _clear_library_index(conn, lib_id)
     conn.execute("DELETE FROM meta WHERE key = ?", (_walk_key(lib_id),))
+    _drop_secondary_meta(conn, lib_id)
     conn.execute("DELETE FROM source_state WHERE library_id = ?", (lib_id,))
-    forget_git_state(lib_id)
+    _forget_source_states(conn, lib_id)
     refresh_source_fingerprint(conn, lib_id)
     conn.commit()
 
@@ -586,9 +812,15 @@ def reindex_library(
     return stats
 
 
-def _walk_changed(conn: sqlite3.Connection, lib_id: str, walked: WalkResult) -> bool:
+def _walk_changed(
+    conn: sqlite3.Connection,
+    lib_id: str,
+    walked: WalkResult,
+    *,
+    source: Path | None = None,
+) -> bool:
     """True when the current walk differs from the last indexing pass."""
-    stored_walk = load_source_walk(conn, lib_id)
+    stored_walk = load_source_walk(conn, lib_id, source)
     if stored_walk is not None:
         return _walk_snapshot(walked) != stored_walk
     indexed_at = conn.execute(
@@ -598,15 +830,33 @@ def _walk_changed(conn: sqlite3.Connection, lib_id: str, walked: WalkResult) -> 
         indexed_ts = datetime.fromisoformat(indexed_at).timestamp()
     except (TypeError, ValueError):
         indexed_ts = 0.0
-    walked_paths = {walked_file.rel_path for walked_file in walked.files}
-    failed_now = load_index_failures(conn, lib_id) & walked_paths
-    document_count = conn.execute(
-        "SELECT COUNT(*) FROM documents WHERE library_id = ?", (lib_id,)
-    ).fetchone()[0]
+    walked_keys = {_doc_key(source, walked_file.rel_path) for walked_file in walked.files}
+    failed_now = load_index_failures(conn, lib_id) & walked_keys
+    document_count = len(_owned_document_keys(conn, lib_id, source))
     if len(walked.files) != document_count + len(failed_now):
         return True
     latest = max((f.path.stat().st_mtime for f in walked.files if f.path.exists()), default=0.0)
     return latest > indexed_ts
+
+
+def _source_moved(
+    conn: sqlite3.Connection,
+    lib_id: str,
+    source: Path,
+    rank: int,
+    *,
+    cached: bool,
+) -> bool:
+    """True when one source moved since the state recorded by the last pass."""
+    cache_key = _git_cache_key(lib_id, source, rank)
+    current = cached_git_state(cache_key, source) if cached else git_state(source)
+    stored = _load_source_state_for(conn, lib_id, source, rank)
+    if current is not None and stored is not None:
+        if not cached:
+            remember_git_state(cache_key, source, current)
+        return _state_moved(current, stored)
+    walked: WalkResult = walk_source(source)
+    return _walk_changed(conn, lib_id, walked, source=None if rank == 1 else source)
 
 
 def refresh_if_stale(
@@ -614,7 +864,7 @@ def refresh_if_stale(
     lib_id: str,
     chunker: Chunker,
 ) -> IndexStats | None:
-    """Reindex the library when the source changed since the last indexing.
+    """Reindex the library when any of its sources changed since the last pass.
 
     A git-backed source is compared by HEAD commit and dirty flag against the
     state recorded at the end of the last pass: a new commit or a tree that
@@ -629,19 +879,13 @@ def refresh_if_stale(
     row = conn.execute("SELECT source_path FROM libraries WHERE id = ?", (lib_id,)).fetchone()
     if row is None:
         return None
-    source = Path(row["source_path"])
-    if not source.is_dir():
+    if not Path(row["source_path"]).is_dir():
         return None
-    current = git_state(source)
-    stored = load_source_state(conn, lib_id)
-    if current is not None and stored is not None:
-        remember_git_state(lib_id, source, current)
-        if _state_moved(current, stored):
+    for source, rank in _library_sources(conn, lib_id):
+        if not source.is_dir():
+            continue
+        if _source_moved(conn, lib_id, source, rank, cached=False):
             return _safe_index(conn, lib_id, chunker)
-        return None
-    walked: WalkResult = walk_source(source)
-    if _walk_changed(conn, lib_id, walked):
-        return _safe_index(conn, lib_id, chunker)
     return None
 
 
@@ -656,14 +900,14 @@ def source_changed_since_index(conn: sqlite3.Connection, lib_id: str) -> bool:
     row = conn.execute("SELECT source_path FROM libraries WHERE id = ?", (lib_id,)).fetchone()
     if row is None:
         return False
-    source = Path(row["source_path"])
-    if not source.is_dir():
+    if not Path(row["source_path"]).is_dir():
         return True
-    current = cached_git_state(lib_id, source)
-    stored = load_source_state(conn, lib_id)
-    if current is not None and stored is not None:
-        return _state_moved(current, stored)
-    return _walk_changed(conn, lib_id, walk_source(source))
+    for source, rank in _library_sources(conn, lib_id):
+        if not source.is_dir():
+            continue
+        if _source_moved(conn, lib_id, source, rank, cached=True):
+            return True
+    return False
 
 
 def freshness_payload(conn: sqlite3.Connection, lib_id: str) -> dict[str, object]:

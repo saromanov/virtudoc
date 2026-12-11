@@ -24,7 +24,13 @@ from .indexer.indexer import freshness_payload, refresh_if_stale
 from .logging_setup import get_logger
 from .notes import build_notes_payload
 from .payload import coverage_message, doc_payload
-from .search.engine import library_outline, resolve_libraries, search, top_level_sections
+from .search.engine import (
+    library_outline,
+    resolve_libraries,
+    search,
+    secondary_source_count,
+    top_level_sections,
+)
 from .versions import (
     ResolvedVersion,
     library_version_choices,
@@ -286,7 +292,10 @@ def build_server(config: Config) -> MCPServer:
                     message=coverage_message(coverage, page=page, has_fragments=True),
                     body_key="sections",
                     body=[node.to_dict() for node in tree],
-                    trailing={"total_tokens": sum(node.token_est for node in tree)},
+                    trailing={
+                        "total_tokens": sum(node.token_est for node in tree),
+                        "other_sources": secondary_source_count(conn, libraryId),
+                    },
                 )
             result = search(
                 conn,
@@ -352,6 +361,7 @@ def build_server(config: Config) -> MCPServer:
                     {
                         "heading_path": snippet.heading_path,
                         "source": snippet.source,
+                        "source_rank": snippet.source_rank,
                         "text": snippet.text,
                         "score": snippet.score,
                     }

@@ -159,6 +159,14 @@ def run_doctor(conn: sqlite3.Connection, cfg: Config) -> CheckResult:
         result.info("no libraries registered")
     for lib in libraries:
         source = Path(lib["source_path"])
+        for extra in conn.execute(
+            "SELECT source_path FROM library_sources WHERE library_id = ?"
+            " ORDER BY rank, source_path",
+            (lib["id"],),
+        ):
+            extra_source = Path(extra["source_path"])
+            if not extra_source.is_dir():
+                result.warn(f"{lib['id']}: secondary source directory missing: {extra_source}")
         if source.is_dir():
             result.ok(
                 f"{lib['id']}: source present, {lib['doc_count']} documents, "

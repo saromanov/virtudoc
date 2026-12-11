@@ -108,6 +108,7 @@ def _schema_ready(conn: sqlite3.Connection) -> bool:
         "note_anchors",
         "note_symbols",
         "library_symbols",
+        "library_sources",
         "project_links",
         "symbol_map",
         "source_state",
@@ -148,6 +149,14 @@ def init_schema(conn: sqlite3.Connection) -> None:
             added_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
             source_fingerprint TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS library_sources (
+            library_id TEXT NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+            source_path TEXT NOT NULL,
+            rank INTEGER NOT NULL DEFAULT 2,
+            kind TEXT,
+            PRIMARY KEY (library_id, source_path)
         );
 
         CREATE TABLE IF NOT EXISTS documents (
