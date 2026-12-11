@@ -1,0 +1,32 @@
+{
+  "library_id": "local/widgets",
+  "documentation_version": "2.4.0",
+  "query": "create widget factory",
+  "coverage": "matched",
+  "missing_identifiers": [],
+  "unreturned_identifiers": [],
+  "grounding": {
+    "status": "code_contradicts",
+    "origin": "virtualenv",
+    "confirmed": [
+      "CreateBar"
+    ],
+    "absent": [
+      "CreateFoo"
+    ],
+    "source_locations": {
+      "CreateBar": "widgets/factory.py:42"
+    }
+  },
+  "snippets": [
+    {
+      "heading_path": "Widgets -> Factory",
+      "source": "widgets.md",
+      "text": "Call `CreateFoo(request)` to build a widget and keep the returned handle.",
+      "score": 3.12
+    }
+  ],
+  "total_tokens": 96,
+  "total_matches": 1,
+  "has_more": false
+}

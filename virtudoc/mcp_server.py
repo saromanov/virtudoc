@@ -72,7 +72,17 @@ GET_DOCS_DESCRIPTION = (
     "'missing_identifiers' are not in the documentation at all (they may be "
     "renamed or removed). In both cases do not use those identifiers from "
     "memory; tell the user instead. The response carries 'documentation_version' "
-    "— the release (or None for an unversioned working branch) the fragments come from."
+    "— the release (or None for an unversioned working branch) the fragments come from. "
+    "Grounding checks the query identifiers against the source of the release "
+    "resolved from the project manifest or virtualenv. 'grounding.status' is "
+    "'verified' (the symbols are in the installed source — use them freely), "
+    "'code_contradicts' (identifiers in 'grounding.absent' exist in the docs "
+    "but not in the installed source — never use them from memory; tell the "
+    "user; 'grounding.source_locations' lists the confirmed alternatives), "
+    "'not_installed' (the dependency is not installed on this machine — fall "
+    "back to 'documentation_version' only and say the installed release could "
+    "not be checked) or 'skipped' (no checkable identifiers in the query). "
+    "Respect coverage and grounding; never fill gaps from memory."
 )
 
 
@@ -117,8 +127,8 @@ def build_server(config: Config) -> MCPServer:
         instructions=(
             "Local documentation provider. Workflow: 1) find-library to "
             "find the library id, 2) get-library-docs with a keyword query. "
-            "3) respect 'coverage' and the 'status' of notes; never fill gaps "
-            "from memory. Everything runs offline on the user's machine."
+            "3) respect 'coverage', 'grounding' and the 'status' of notes; "
+            "never fill gaps from memory. Everything runs offline on the user's machine."
         ),
     )
     chunker = Chunker(
