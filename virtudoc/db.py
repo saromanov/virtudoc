@@ -119,6 +119,26 @@ def _schema_ready(conn: sqlite3.Connection) -> bool:
     note_symbol_columns = {row[1] for row in conn.execute("PRAGMA table_info(note_symbols)")}
     if "case_sensitive" not in note_symbol_columns:
         return False
+    library_columns = {row[1] for row in conn.execute("PRAGMA table_info(libraries)")}
+    if not {"channel", "source_fingerprint"} <= library_columns:
+        return False
+    chunk_columns = {row[1] for row in conn.execute("PRAGMA table_info(chunks)")}
+    if not {"lang", "start_line", "end_line"} <= chunk_columns:
+        return False
+    note_columns = {row[1] for row in conn.execute("PRAGMA table_info(notes)")}
+    if (
+        not {
+            "source_rev",
+            "library_name",
+            "origin_library_id",
+            "scope_version",
+            "pinned",
+            "reviewed_at",
+            "anchor_kind",
+        }
+        <= note_columns
+    ):
+        return False
     return _symbols_current(conn)
 
 
