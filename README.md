@@ -108,6 +108,14 @@ virtudoc export            # dump libraries, descriptions and notes to ~/.virtud
 virtudoc import            # register and index everything from the file, notes included
 ```
 
+## Usage with coding agent
+
+```bash
+Use virtudoc, whats doing method Foo on my Project
+```
+
+
+
 ## Air-gapped index transfer
 
 Moving only `libraries.toml` reindexes the documentation on the target machine.
