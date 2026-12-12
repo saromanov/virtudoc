@@ -149,6 +149,27 @@ def test_go_module_cache_is_used(conn, project, tmp_path, monkeypatch):
     assert result["source_locations"]["Connect"] == "lib.go:3"
 
 
+def test_go_module_cache_accepts_a_full_module_path_as_a_library_name(
+    conn, project, tmp_path, monkeypatch
+):
+    cache = tmp_path / "gomod"
+    module = cache / "github.com" / "spf13" / "cobra@v1.8.0"
+    module.mkdir(parents=True)
+    (module / "command.go").write_text("package cobra\n\nfunc Execute() {}\n", encoding="utf-8")
+    monkeypatch.setenv("GOMODCACHE", str(cache))
+    result = verify(
+        conn,
+        project,
+        "local/github.com/spf13/cobra",
+        "github.com/spf13/cobra",
+        "`Execute`",
+        "v1.8.0",
+    )
+    assert result["status"] == "verified"
+    assert result["origin"] == "module_cache"
+    assert result["source_locations"]["Execute"] == "command.go:3"
+
+
 def test_go_vendor_fallback_when_the_cache_misses(conn, project, tmp_path, monkeypatch):
     monkeypatch.setenv("GOMODCACHE", str(tmp_path / "empty-cache"))
     module = project / "vendor" / "example.com" / "lib"

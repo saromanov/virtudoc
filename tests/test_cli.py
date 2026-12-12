@@ -33,6 +33,12 @@ def test_add_list_search_remove_flow(home, docs_dir, capsys):
     assert "no libraries registered" in out
 
 
+def test_add_accepts_a_go_module_path_as_name(home, docs_dir, capsys):
+    assert main(["add", str(docs_dir), "--name", "github.com/spf13/cobra", "--version", "1.0"]) == 0
+    out = capsys.readouterr().out
+    assert "local/github.com/spf13/cobra" in out
+
+
 def test_add_duplicate_errors(home, docs_dir, capsys):
     assert main(["add", str(docs_dir), "--name", "demo"]) == 0
     capsys.readouterr()

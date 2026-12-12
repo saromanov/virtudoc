@@ -131,6 +131,14 @@ def resolve_project_versions(
     return resolved
 
 
+def _name_candidates(name: str) -> tuple[str, ...]:
+    candidates = [normalize_name(name)]
+    basename = normalize_name(name.rsplit("/", 1)[-1])
+    if basename and basename not in candidates:
+        candidates.append(basename)
+    return tuple(candidates)
+
+
 def resolve_project_version(project_path: Path, library_name: str) -> ResolvedVersion | None:
     """Resolve the version the project uses, preferring lockfiles.
 
@@ -138,8 +146,12 @@ def resolve_project_version(project_path: Path, library_name: str) -> ResolvedVe
     release; a lockfile does. When several manifests mention the dependency,
     the first entry of :data:`RESOLUTION_ORDER` wins.
     """
-    dependency = normalize_name(library_name)
-    return resolve_project_versions(project_path, [dependency]).get(dependency)
+    candidates = _name_candidates(library_name)
+    resolved = resolve_project_versions(project_path, candidates)
+    for candidate in candidates:
+        if candidate in resolved:
+            return resolved[candidate]
+    return None
 
 
 def resolve_local_dependency_version(
@@ -409,12 +421,20 @@ def extract_dependency_specs(manifest_path: Path) -> dict[str, str | None]:
 
 
 def extract_dep_version(manifest_path: Path, library_name: str) -> str | None:
-    return extract_dependencies(manifest_path).get(normalize_name(library_name))
+    dependencies = extract_dependencies(manifest_path)
+    for candidate in _name_candidates(library_name):
+        if candidate in dependencies:
+            return dependencies[candidate]
+    return None
 
 
 def extract_dep_spec(manifest_path: Path, library_name: str) -> str | None:
     """Raw declared constraint of one dependency, operator included."""
-    return extract_dependency_specs(manifest_path).get(normalize_name(library_name))
+    dependencies = extract_dependency_specs(manifest_path)
+    for candidate in _name_candidates(library_name):
+        if candidate in dependencies:
+            return dependencies[candidate]
+    return None
 
 
 def _match_version(spec: str | None) -> str | None:

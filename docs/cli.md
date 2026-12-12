@@ -24,8 +24,9 @@ The first release gets the canonical id `local/<name>`; another release of the
 same name gets `local/<name>@<version>`, so several releases can be indexed
 side by side. A working branch is opt-in: `--channel branch` (or the `--branch`
 shorthand) registers it as `local/<name>@branch` and it never outranks a
-release. Names must be lowercase latin with digits, hyphens and
-underscores. On a name conflict the command fails without changes; pass
+release. Names must be lowercase latin with digits, dots, hyphens and
+underscores; a Go module path may separate segments with `/`
+(`github.com/spf13/cobra`). On a name conflict the command fails without changes; pass
 `--replace` to overwrite an existing library.
 
 `--agents-hint` writes a short recommendation block to `AGENTS.md` in the

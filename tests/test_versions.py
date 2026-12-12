@@ -6,6 +6,7 @@ from virtudoc.indexer.chunker import Chunker
 from virtudoc.indexer.indexer import add_library, index_library
 from virtudoc.versions import (
     detect_manifest,
+    extract_dep_spec,
     extract_dep_version,
     extract_dependencies,
     extract_dependency_specs,
@@ -90,6 +91,33 @@ def test_extract_from_go_mod(tmp_path):
     )
     assert extract_dep_version(manifest, "demo") == "v1.2.3"
     assert extract_dep_version(manifest, "other") is None
+
+
+def test_resolve_project_version_by_go_module_path(tmp_path):
+    (tmp_path / "go.mod").write_text(
+        "module example.com/app\n\nrequire github.com/spf13/cobra v1.8.0\n",
+        encoding="utf-8",
+    )
+    resolved = resolve_project_version(tmp_path, "github.com/spf13/cobra")
+    assert resolved is not None
+    assert resolved.version == "v1.8.0"
+    assert resolved.dependency_name == "cobra"
+    assert resolved.manifest_path.name == "go.mod"
+    backward = resolve_project_version(tmp_path, "cobra")
+    assert backward is not None
+    assert backward.version == "v1.8.0"
+
+
+def test_extract_dep_version_by_go_module_path(tmp_path):
+    manifest = tmp_path / "go.mod"
+    manifest.write_text(
+        "module example.com/app\n\nrequire github.com/spf13/cobra v1.8.0\n",
+        encoding="utf-8",
+    )
+    assert extract_dep_version(manifest, "github.com/spf13/cobra") == "v1.8.0"
+    assert extract_dep_version(manifest, "cobra") == "v1.8.0"
+    assert extract_dep_spec(manifest, "github.com/spf13/cobra") == "v1.8.0"
+    assert extract_dep_spec(manifest, "cobra") == "v1.8.0"
 
 
 def test_extract_from_go_work_merges_use_go_mods(tmp_path):
