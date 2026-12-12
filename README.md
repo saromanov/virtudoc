@@ -68,6 +68,9 @@ virtudoc add /path/to/worktree --name mylib --branch
 # Index statistics
 virtudoc list
 
+# Installed version
+virtudoc --version
+
 # Search from the terminal (same ranking as the MCP tools; the MCP response
 # also adds coverage, missing_identifiers and version_mismatch after an
 # auto-refresh)

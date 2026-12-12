@@ -8,6 +8,7 @@ import sys
 from contextlib import closing
 from pathlib import Path
 
+from . import __version__
 from .agents_hint import ensure_agents_hint
 from .config import DATA_DIR_ENV, Config, data_dir
 from .coverage import extract_identifiers
@@ -1043,6 +1044,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="virtudoc",
         description="Local documentation server for AI agents",
     )
+    parser.add_argument("--version", action="version", version=f"virtudoc {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("add", help="register a source and run the first indexing")

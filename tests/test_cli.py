@@ -3,6 +3,15 @@ import pytest
 from virtudoc.cli import main
 
 
+def test_version_flag(capsys):
+    import virtudoc
+
+    with pytest.raises(SystemExit) as excinfo:
+        main(["--version"])
+    assert excinfo.value.code == 0
+    assert capsys.readouterr().out.strip() == f"virtudoc {virtudoc.__version__}"
+
+
 def test_add_list_search_remove_flow(home, docs_dir, capsys):
     assert main(["add", str(docs_dir), "--name", "demo", "--version", "1.0"]) == 0
     out = capsys.readouterr().out
