@@ -24,7 +24,7 @@ from .walker import WalkResult, walk_source
 
 logger = get_logger("indexer")
 
-_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)*$")
 
 CHANNELS = ("release", "branch")
 
@@ -275,10 +275,11 @@ def _drop_document(conn: sqlite3.Connection, document_id: int) -> None:
 
 
 def validate_name(name: str) -> None:
-    if not _NAME_RE.fullmatch(name):
+    if not _NAME_RE.fullmatch(name) or name.startswith("local/"):
         raise ValueError(
             f"invalid library name '{name}': use lowercase latin letters, "
-            "digits, hyphens and underscores"
+            "digits, dots, hyphens and underscores; separate Go module path "
+            "segments with slashes"
         )
 
 

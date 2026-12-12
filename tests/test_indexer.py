@@ -17,6 +17,7 @@ from virtudoc.indexer.indexer import (
     refresh_if_stale,
     reindex_library,
     update_all,
+    validate_name,
 )
 
 
@@ -604,3 +605,24 @@ def test_clear_library_index_commits_by_default(conn, docs_dir):
     clear_library_index(conn, lib_id)
     assert conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("name", ["cobra", "yaml.v3", "github.com/spf13/cobra"])
+def test_validate_name_accepts_module_paths(name):
+    validate_name(name)
+
+
+@pytest.mark.parametrize(
+    "name", ["", "/abs", "abs/", "a//b", "../etc", ".hidden", "A/B", "local/x"]
+)
+def test_validate_name_rejects_invalid_forms(name):
+    with pytest.raises(ValueError, match="invalid library name"):
+        validate_name(name)
+
+
+def test_validate_name_error_mentions_dots_and_slashes():
+    with pytest.raises(ValueError) as excinfo:
+        validate_name("../escape")
+    message = str(excinfo.value)
+    assert "dots" in message
+    assert "slashes" in message
