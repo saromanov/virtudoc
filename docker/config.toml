@@ -1,0 +1,6 @@
+# Docker cannot reach a server bound to 127.0.0.1 inside the container, so the
+# HTTP transport binds all interfaces. VIRTUDOC_HTTP_TOKEN (required by
+# virtudoc for any non-loopback host) comes from the environment.
+[server]
+http_host = "0.0.0.0"
+http_port = 8765

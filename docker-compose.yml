@@ -1,0 +1,26 @@
+# MCP server over streamable HTTP, reachable on the host loopback only.
+#
+#   export VIRTUDOC_HTTP_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+#   docker compose run --rm virtudoc add /docs --name virtudoc-docs
+#   docker compose up -d
+#
+# The port is published on 127.0.0.1: a bearer token over plain HTTP protects
+# a trusted network at best. Put a TLS-terminating proxy in front of anything
+# wider.
+services:
+  virtudoc:
+    build: .
+    image: virtudoc:local
+    command: ["serve", "--http"]
+    environment:
+      VIRTUDOC_HTTP_TOKEN: ${VIRTUDOC_HTTP_TOKEN:?set VIRTUDOC_HTTP_TOKEN, e.g. via .env}
+    volumes:
+      - virtudoc-data:/data
+      - ./docker/config.toml:/data/config.toml:ro
+      - ./docs:/docs:ro
+    ports:
+      - "127.0.0.1:8765:8765"
+    restart: unless-stopped
+
+volumes:
+  virtudoc-data:

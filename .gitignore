@@ -64,3 +64,6 @@ Thumbs.db
 
 # Benchmark artifact
 bench-results.json
+
+# Local eval runs
+evals/*/runs/
