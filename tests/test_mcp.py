@@ -1232,3 +1232,26 @@ async def test_note_text_is_byte_for_byte_in_mcp_response(home_index):
 def test_server_params_do_not_inherit_http_token(home, monkeypatch):
     monkeypatch.setenv("VIRTUDOC_HTTP_TOKEN", "secret-from-developer-shell")
     assert "VIRTUDOC_HTTP_TOKEN" not in _server_params(home).env
+
+
+@pytest.mark.anyio
+async def test_example_grounding_without_query_identifier(home, tmp_path):
+    from virtudoc.mcp_server import build_server
+
+    docs = tmp_path / "examples"
+    docs.mkdir()
+    (docs / "guide.md").write_text("# Module 1\n\n```python\nhandle = sessionPrime(request)\n```\n")
+    with open_db(Config().db_path) as conn:
+        lib = add_library(conn, docs, "demo", version="1.0")
+        index_library(conn, lib, Chunker())
+    package = tmp_path / ".venv/lib/python3.14/site-packages/demo"
+    package.mkdir(parents=True)
+    (tmp_path / ".venv/pyvenv.cfg").touch()
+    (package / "__init__.py").write_text("# sessionPrime was removed")
+    result = await build_server(Config()).call_tool(
+        "get-library-docs",
+        {"libraryId": lib, "query": "module 1", "projectPath": str(tmp_path)},
+    )
+    payload = _payload(result)
+    assert payload["grounding"]["status"] == "skipped"
+    assert payload["example_grounding"]["absent"] == ["sessionPrime"]

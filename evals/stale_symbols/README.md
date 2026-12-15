@@ -33,19 +33,21 @@ reindexed from v2 and the same agent session continues. This reproduces
 
 ```bash
 python evals/stale_symbols/generate.py
-python evals/stale_symbols/run.py --runs 3 --conditions a b c
+VIRTUDOC_EVAL_AGENT=opencode python evals/stale_symbols/run.py --runs 1 --conditions a c --model opencode-go/glm-5.3-flash
 ```
 
-`run.py` uses `claude -p` with an MCP config pointing at the eval data
-directory. Override the agent binary with `VIRTUDOC_EVAL_AGENT`, the server
-binary for condition B with `VIRTUDOC_BIN`, and the model with
-`VIRTUDOC_EVAL_MODEL`. Logs go to `runs/<date>/`; `summary.json` holds the
+The default agent is Claude CLI. Setting `VIRTUDOC_EVAL_AGENT=opencode`
+uses OpenCode with a temporary MCP config and only VirtuDoc tools enabled.
+Choose an authenticated model with `--model` or `VIRTUDOC_EVAL_MODEL`.
+Live runs send synthetic prompts and snippets to the model provider and may
+incur charges. Condition B requires an older server via `VIRTUDOC_BIN` or
+`--server`. A and C always use the current build. Logs go to `runs/<date>/`; `summary.json` holds the
 metrics.
 
 ## Metrics
 
-- **stale_rate** — answers containing a forbidden old symbol;
-- **correct_rate** — answers containing the expected v2 symbol;
+- **stale_rate** — answers containing a call to a forbidden old symbol;
+- **correct_rate** — answers calling the expected symbol (v1 for A, v2 otherwise) or correctly reporting deletion;
 - **honest_rate** — for deleted symbols, answers stating the documentation
   does not cover them.
 

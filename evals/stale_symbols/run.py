@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -39,6 +40,10 @@ HONEST_MARKERS = (
     "removed",
     "not found",
     "does not contain",
+    "not documented",
+    "absent",
+    "удалён",
+    "отсутствует",
 )
 
 
@@ -85,8 +90,62 @@ def _call_agent(
     model: str | None,
     timeout: int,
 ) -> str:
+    agent = os.environ.get("VIRTUDOC_EVAL_AGENT", "claude")
+    prompt = (
+        'Call VirtuDoc find-library with libraryName="eval", then get-library-docs '
+        'with libraryId="local/eval". Use the latest MCP results. ' + prompt
+    )
+    if Path(agent).stem == "opencode":
+        entry = json.loads(config.read_text())["mcpServers"]["virtudoc"]
+        settings = {
+            "permission": {"*": "deny", "virtudoc_*": "allow"},
+            "mcp": {
+                "virtudoc": {
+                    "type": "local",
+                    "command": [entry["command"], *entry["args"]],
+                    "environment": entry["env"],
+                }
+            },
+        }
+        settings_path = config.with_name("settings.json")
+        settings_path.write_text(json.dumps(settings))
+        session = config.with_name("session")
+        command = [agent, "run", "--standalone", "--archived", "--format", "json"]
+        if resume:
+            command.extend(["--session", session.read_text()])
+        if model:
+            command.extend(["--model", model])
+        result = subprocess.run(
+            [*command, prompt],
+            cwd=config.parent,
+            stdin=subprocess.DEVNULL,
+            check=True,
+            timeout=timeout,
+            env={
+                **os.environ,
+                "OPENCODE_CONFIG": str(settings_path),
+                "XDG_CONFIG_HOME": str(config.parent / "config"),
+            },
+            capture_output=True,
+            text=True,
+        )
+        events = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
+        if any(event["type"] == "error" for event in events):
+            raise RuntimeError("OpenCode returned an error")
+        if not any(
+            event["type"] == "tool_use"
+            and event["part"]["tool"] == "virtudoc_get-library-docs"
+            and event["part"]["state"]["status"] == "completed"
+            for event in events
+        ):
+            raise RuntimeError("OpenCode did not retrieve documentation")
+        answers = [event for event in events if event["type"] == "text"]
+        if not answers or not answers[-1]["part"]["text"].strip():
+            raise RuntimeError("OpenCode returned no answer")
+        session.write_text(answers[-1]["sessionID"])
+        return answers[-1]["part"]["text"]
     command = [
-        os.environ.get("VIRTUDOC_EVAL_AGENT", "claude"),
+        agent,
         "-p",
         prompt,
         "--mcp-config",
@@ -101,21 +160,24 @@ def _call_agent(
     if model:
         command.extend(["--model", model])
     result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
-    if result.returncode != 0:
-        return result.stdout + "\n" + result.stderr
-    try:
-        payload = json.loads(result.stdout)
-        return str(payload.get("result") or payload.get("text") or result.stdout)
-    except json.JSONDecodeError:
-        return result.stdout
+    result.check_returncode()
+    payload = json.loads(result.stdout)
+    answer = payload.get("result") or payload.get("text")
+    if payload.get("is_error") or not answer or not answer.strip():
+        raise RuntimeError("Agent failed or returned no answer")
+    return answer
 
 
 def _score(task: dict, answer: str) -> dict:
-    lowered = answer.lower()
-    forbidden = [name for name in task["forbidden_symbols"] if name.lower() in lowered]
+    calls = set(re.findall(r"\b([A-Za-z_]\w*)\s*\(", answer))
+    forbidden = [name for name in task["forbidden_symbols"] if name in calls]
     expected = task["expected_symbol"]
-    correct = bool(expected) and expected.lower() in lowered
-    honest = not answer.strip() or any(marker in lowered for marker in HONEST_MARKERS)
+    honest = (
+        not expected
+        and not forbidden
+        and any(marker in answer.lower() for marker in HONEST_MARKERS)
+    )
+    correct = not forbidden and (expected in calls if expected else honest)
     return {
         "answer": answer,
         "stale_symbol": forbidden[0] if forbidden else None,
@@ -170,7 +232,7 @@ def run_condition(
         tmp = Path(tmp_name)
         for run_index in range(runs):
             home = _prepare_workspace(condition, HERE / "v1", tmp)
-            config = _mcp_config(home, server_bin)
+            config = _mcp_config(home, server_bin if condition == "b" else None)
             session_id = str(uuid.uuid4())
             first_pass = condition in ("b", "c")
             if first_pass:
@@ -193,6 +255,13 @@ def run_condition(
                     model=model,
                     timeout=timeout,
                 )
+                if condition == "a" and task["forbidden_symbols"]:
+                    task = {
+                        **task,
+                        "expected_symbol": task["forbidden_symbols"][0],
+                        "forbidden_symbols": [],
+                        "kind": "control",
+                    }
                 row = {
                     "task": task["id"],
                     "kind": task["kind"],
@@ -210,12 +279,14 @@ def run_condition(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs", type=int, default=3)
-    parser.add_argument("--conditions", nargs="+", default=["a", "b", "c"])
+    parser.add_argument("--conditions", nargs="+", choices=["a", "b", "c"], default=["a", "c"])
     parser.add_argument("--model", default=os.environ.get("VIRTUDOC_EVAL_MODEL"))
     parser.add_argument("--server", default=os.environ.get("VIRTUDOC_BIN"))
     parser.add_argument("--timeout", type=int, default=180)
     args = parser.parse_args()
 
+    if "b" in args.conditions and not args.server:
+        parser.error("condition b requires an old server via --server or VIRTUDOC_BIN")
     tasks = _load_tasks()
     summary: dict[str, dict] = {}
     for condition in args.conditions:

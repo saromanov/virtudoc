@@ -142,4 +142,7 @@ def _install_network_guard(monkeypatch) -> None:
 @pytest.fixture
 def blocked_network(monkeypatch):
     """Fail every outbound connection attempt; loopback and UNIX sockets pass."""
+    # A loopback HTTP proxy would bypass the socket guard.
+    monkeypatch.setenv("no_proxy", "*")
+    monkeypatch.setenv("NO_PROXY", "*")
     _install_network_guard(monkeypatch)

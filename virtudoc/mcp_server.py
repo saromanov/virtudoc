@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import re
 import secrets
 import sqlite3
 import sys
@@ -58,7 +59,8 @@ RESOLVE_DESCRIPTION = (
 GET_DOCS_DESCRIPTION = (
     "Get documentation of a library for the agent's question or task. "
     "Use a focused query with keywords (library terminology works better than "
-    "full sentences). Output is assembled under a token budget; total_matches "
+    "full sentences). If no match, try mode=outline and retry in the headings’ language. "
+    "Output is assembled under a token budget; total_matches "
     "and has_more tell you whether page=2 continues the ranking. Fragments "
     "contain Markdown text, the heading path and the source file path. If "
     "nothing is found, the response contains top-level sections of the library "
@@ -81,15 +83,28 @@ GET_DOCS_DESCRIPTION = (
     "— the release (or None for an unversioned working branch) the fragments come from. "
     "Grounding checks the query identifiers against the source of the release "
     "resolved from the project manifest or virtualenv. 'grounding.status' is "
-    "'verified' (the symbols are in the installed source — use them freely), "
+    "'verified' (a declaration was found, not proof of callability or public export), "
     "'code_contradicts' (identifiers in 'grounding.absent' exist in the docs "
     "but not in the installed source — never use them from memory; tell the "
     "user; 'grounding.source_locations' lists the confirmed alternatives), "
     "'not_installed' (the dependency is not installed on this machine — fall "
     "back to 'documentation_version' only and say the installed release could "
-    "not be checked) or 'skipped' (no checkable identifiers in the query). "
+    "not be checked), 'unknown' (incomplete scan, do not claim availability) "
+    "or 'skipped' (no checkable identifiers in the query). "
+    "Apply the same rules to example_grounding for calls in returned code blocks. "
+    "Never recommend absent calls, even if a documentation example uses them. "
     "Respect coverage and grounding; never fill gaps from memory."
 )
+
+
+def _example_calls(texts: list[str]) -> str:
+    calls = {}
+    for text in texts:
+        for block in re.finditer(r"(?ms)^ *(\x60{3,}|~{3,})[^\n]*\n(.*?)^ *\1 *$", text):
+            for name in re.findall(r"\b([A-Za-z_]\w*)\s*\(", block[2]):
+                if name not in {"print", "len", "range", "if", "for", "while", "return"}:
+                    calls[name] = None
+    return " ".join(f"{name}()" for name in calls)
 
 
 def _project_payload(project: Path, resolved: ResolvedVersion) -> dict[str, str]:
@@ -335,6 +350,11 @@ def build_server(config: Config) -> MCPServer:
                 "total_matches": result.total_matches,
                 "has_more": result.has_more,
             }
+            example_query = _example_calls(texts)
+            if example_query:
+                trailing["example_grounding"] = _grounding_payload(
+                    conn, config, lib, example_query, projectPath
+                )
             if not result.snippets and not result.total_matches:
                 trailing["sections"] = [
                     {

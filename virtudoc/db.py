@@ -104,6 +104,7 @@ def _schema_ready(conn: sqlite3.Connection) -> bool:
         "chunks",
         "chunks_fts",
         "chunks_tri",
+        "chunk_topics",
         "notes",
         "note_anchors",
         "note_symbols",
@@ -357,6 +358,24 @@ def init_schema(conn: sqlite3.Connection) -> None:
             (SYMBOLS_VERSION,),
         )
     conn.execute("CREATE INDEX IF NOT EXISTS idx_notes_name ON notes(library_name)")
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='chunk_topics'").fetchone():
+        # Existing databases need headings and paths even before the next reindex.
+        conn.executescript("""
+            BEGIN IMMEDIATE;
+            CREATE VIRTUAL TABLE IF NOT EXISTS chunk_topics USING fts5(heading_path, rel_path);
+            INSERT OR REPLACE INTO chunk_topics(rowid, heading_path, rel_path)
+                SELECT c.id, c.heading_path, d.rel_path FROM chunks c
+                JOIN documents d ON d.id = c.document_id;
+            CREATE TRIGGER IF NOT EXISTS chunk_topics_insert AFTER INSERT ON chunks BEGIN
+                INSERT INTO chunk_topics(rowid, heading_path, rel_path)
+                    SELECT new.id, new.heading_path, rel_path FROM documents
+                    WHERE id = new.document_id;
+            END;
+            CREATE TRIGGER IF NOT EXISTS chunk_topics_delete AFTER DELETE ON chunks BEGIN
+                DELETE FROM chunk_topics WHERE rowid = old.id;
+            END;
+            COMMIT;
+        """)
     if not fts_existed:
         # the FTS table was just recreated — restore pre-v3 rows
         _backfill_fts(conn, "chunks_fts")

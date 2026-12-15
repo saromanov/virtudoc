@@ -237,3 +237,29 @@ def test_source_locations_are_capped(conn, project):
     )
     assert result["status"] == "verified"
     assert len(result["source_locations"]) == 20
+
+
+def test_declarations_are_isolated_by_installation_and_source(conn, project, tmp_path):
+    other = tmp_path / "other"
+    _fake_venv(project, "widget", source="def sessionPrime(): pass")
+    package = _fake_venv(other, "widget", source='# sessionPrime removed\ntext="sessionPrime()"')
+
+    def check(root):
+        return verify(conn, root, "local/widget", "widget", "sessionPrime", "1.0")
+
+    assert check(project)["status"] == "verified"
+    assert check(other)["absent"] == ["sessionPrime"]
+    (package / "module.py").write_text("async def sessionPrime(): pass")
+    assert check(other)["status"] == "verified"
+    (package / "module.py").write_text("def broken(")
+    assert check(other)["unknown"] == ["sessionPrime"]
+
+
+def test_incomplete_scan_cannot_prove_absence(conn, project):
+    package = _fake_venv(project, "widget")
+    (package / "z.py").write_text("def sessionPrime(): pass")
+    args = (conn, project, "local/widget", "widget", "sessionPrime", "1.0")
+    result = verify(*args, config=_config_with(max_files=1))
+    assert result["status"] == "unknown"
+    assert result["absent"] == []
+    assert verify(*args)["status"] == "verified"

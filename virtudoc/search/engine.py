@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import difflib
+import itertools
 import re
 import sqlite3
 from dataclasses import dataclass, field
@@ -606,7 +607,18 @@ def search(
     if not candidates:
         candidates = _fetch_candidates(conn, _or_expression(tokens), library_id, section=section)
 
+    # Exact numbered topics survive full-sentence questions and never prefix-match 1 to 11.
+    numbered = [
+        f'"{word} {number}"'
+        for word, number in itertools.pairwise(tokens)
+        if word.isalpha() and number.isdecimal()
+    ]
+    topic_match = " OR ".join(numbered) or _and_expression(tokens)
+    topics = _fetch_candidates(conn, topic_match, library_id, section=section, table="chunk_topics")
+    topic_ids = {row["id"] for row in topics}
     rows_by_id = {row["id"]: row for row in candidates}
+    for row in topics:
+        rows_by_id.setdefault(row["id"], row)
     trigram_match = _tri_expression(tokens)
     if trigram_match:
         for row in _fetch_candidates(
@@ -620,6 +632,10 @@ def search(
     trigram_only = set(rows_by_id) - {row["id"] for row in candidates}
     scored = _suppress_duplicates(_rank_candidates(rows_by_id, trigram_only, tokens, language))
 
+    if topic_ids:
+        scored.sort(key=lambda pair: pair[1]["id"] not in topic_ids)
+        if numbered and len(tokens) == 2:
+            scored = [pair for pair in scored if pair[1]["id"] in topic_ids]
     result.total_matches = len(scored)
     result.snippets, result.has_more = _page_snippets(
         conn,

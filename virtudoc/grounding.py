@@ -4,11 +4,13 @@ The documentation may mention an identifier the installed release no longer
 has. The check locates the dependency source on the machine (virtualenv,
 Go module cache or vendor directory, ``node_modules``) and searches it for
 each identifier of the query. Answers are cached in ``symbol_map`` so the
-scan runs once per library version and symbol.
+results are scoped to a particular installation and source snapshot.
 """
 
 from __future__ import annotations
 
+import ast
+import hashlib
 import os
 import re
 import sqlite3
@@ -18,7 +20,7 @@ from .config import Config
 from .coverage import extract_identifiers
 from .versions import _venv_site_packages, normalize_name
 
-SOURCE_SUFFIXES = frozenset({".py", ".pyi", ".go", ".js", ".ts", ".tsx", ".md", ".rst"})
+SOURCE_SUFFIXES = frozenset({".py", ".pyi", ".go", ".js", ".ts", ".tsx"})
 SKIP_DIRS = frozenset({"__pycache__", "testdata", "node_modules", "dist-info", ".git"})
 MAX_FILE_BYTES = 1024 * 1024
 MAX_SOURCE_LOCATIONS = 20
@@ -70,16 +72,31 @@ def verify(
             "source_locations": {},
         }
     root, origin = located
-    cache = _read_cache(conn, library_id, dep_version, identifiers)
+    max_files = config.get_int("grounding.max_files")
+    # Namespace old text-match entries separately from declaration evidence.
+    digest = hashlib.sha256(f"decl-v1:{root.resolve()}:{max_files}".encode())
+    try:
+        for path in _iter_files(root, max_files + 1):
+            stat = path.stat()
+            digest.update(os.fsencode(path))
+            digest.update(f":{stat.st_size}:{stat.st_mtime_ns}:{stat.st_ctime_ns}".encode())
+    except OSError:
+        return {"status": "unknown", "unknown": identifiers}
+    snapshot = f"{dep_version or ''}:{digest.hexdigest()}"
+    cache = _read_cache(conn, library_id, snapshot, identifiers)
     pending = [name for name in identifiers if name not in cache]
     if pending:
-        found = _scan(root, pending, config.get_int("grounding.max_files"))
-        _write_cache(conn, library_id, dep_version, found)
+        found = _scan(root, pending, max_files)
+        _write_cache(
+            conn, library_id, snapshot, {k: v for k, v in found.items() if v[0] != "unknown"}
+        )
         cache.update(found)
     confirmed = [name for name in identifiers if cache[name][0] == "confirmed"]
     absent = [name for name in identifiers if cache[name][0] == "absent"]
+    unknown = [name for name in identifiers if cache[name][0] == "unknown"]
     return {
-        "status": "verified" if not absent else "code_contradicts",
+        "status": "code_contradicts" if absent else "unknown" if unknown else "verified",
+        **({"unknown": unknown} if unknown else {}),
         "origin": origin,
         "confirmed": confirmed,
         "absent": absent,
@@ -193,25 +210,70 @@ def _node_source_root(project_path: Path, dependency_name: str) -> Path | None:
     return None
 
 
+def _python_declarations(body, prefix=""):
+    for node in body:
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            yield node.name, node.lineno
+            if prefix:
+                yield prefix + node.name, node.lineno
+            if isinstance(node, ast.ClassDef):
+                yield from _python_declarations(node.body, prefix + node.name + ".")
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    yield target.id, node.lineno
+
+
+# Conservative declaration patterns for the non-Python source formats.
+_DECL = re.compile(
+    r"(?m)^[ \t]*(?:export\s+)?(?:default\s+)?(?:async\s+)?"
+    r"(?:func(?:\s+\([^)]*\))?|function|class|type|interface|const|let|var)\s+(\w+)"
+)
+_LITERAL = re.compile(r"""//[^\n]*|/\*.*?\*/|`[^`]*`|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""", re.S)
+
+
+def _declarations(path, text):
+    if path.suffix.lower() in {".py", ".pyi"}:
+        yield from _python_declarations(ast.parse(text).body)
+    else:
+        code = _LITERAL.sub(lambda m: "\n" * m[0].count("\n") or " ", text)
+        for match in _DECL.finditer(code):
+            yield match[1], code.count("\n", 0, match.start(1)) + 1
+
+
 def _scan(root: Path, identifiers: list[str], max_files: int) -> dict[str, CacheValue]:
-    patterns = {name: re.compile(rf"\b{re.escape(name)}\b") for name in identifiers}
-    found: dict[str, CacheValue] = {name: ("absent", None) for name in identifiers}
+    found: dict[str, CacheValue] = {}
     remaining = set(identifiers)
-    for path in _iter_files(root, max_files):
-        try:
-            text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        for name in list(remaining):
-            match = patterns[name].search(text)
-            if match is None:
+    complete = True
+    count = 0
+    try:
+        for count, path in enumerate(_iter_files(root, max_files + 1), 1):
+            if count > max_files:
+                complete = False
+                break
+            if path.stat().st_size > MAX_FILE_BYTES:
+                complete = False
                 continue
-            line = text.count("\n", 0, match.start()) + 1
-            found[name] = ("confirmed", f"{_relative(root, path)}:{line}")
-            remaining.discard(name)
-        if not remaining:
-            break
+            try:
+                text = path.read_text(encoding="utf-8-sig")
+                for name, line in _declarations(path, text):
+                    if name in remaining:
+                        found[name] = ("confirmed", f"{_relative(root, path)}:{line}")
+                        remaining.remove(name)
+            except (OSError, UnicodeError, SyntaxError, RecursionError):
+                complete = False
+            if not remaining:
+                break
+    except OSError:
+        complete = False
+    for name in remaining:
+        found[name] = ("absent" if complete and count else "unknown", None)
     return found
+
+
+def _raise_walk_error(error):
+    raise error
 
 
 def _iter_files(root: Path, max_files: int):
@@ -219,17 +281,12 @@ def _iter_files(root: Path, max_files: int):
         yield root
         return
     count = 0
-    for dirpath, dirnames, filenames in os.walk(root):
+    for dirpath, dirnames, filenames in os.walk(root, onerror=_raise_walk_error):
         directory = Path(dirpath)
         dirnames[:] = sorted(name for name in dirnames if not _skip_dir(name, root))
         for filename in sorted(filenames):
             path = directory / filename
             if path.suffix.lower() not in SOURCE_SUFFIXES:
-                continue
-            try:
-                if path.stat().st_size > MAX_FILE_BYTES:
-                    continue
-            except OSError:
                 continue
             yield path
             count += 1

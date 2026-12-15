@@ -550,3 +550,22 @@ def test_search_budget_truncation_keeps_fences_balanced(tmp_path, conn):
     lib_id = _index_texts(tmp_path, conn, "bigcode", {"code.md": f"# Code\n\n{code}"})
     result = search(conn, "worker", library_id=lib_id, token_budget=10)
     assert all(snippet.text.count("```") % 2 == 0 for snippet in result.snippets)
+
+
+def test_numbered_modules_rank_by_exact_topic(conn):
+    import json
+    from pathlib import Path
+
+    from virtudoc.indexer.chunker import Chunker
+    from virtudoc.indexer.indexer import add_library, index_library
+
+    corpus = Path(__file__).resolve().parents[1] / "evals" / "stale_symbols"
+    library = add_library(conn, corpus / "v2", "demo")
+    index_library(conn, library, Chunker())
+    for i, line in enumerate((corpus / "tasks.jsonl").read_text().splitlines(), 1):
+        task = json.loads(line)
+        for query in (f"module {i}", task["prompt"]):
+            result = search(conn, query, library_id=library)
+            assert result.snippets[0].source == f"module_{i}.md"
+            expected = task["expected_symbol"] or "was removed"
+            assert any(expected in item.text for item in result.snippets[:2])

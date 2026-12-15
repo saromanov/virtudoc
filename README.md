@@ -280,6 +280,12 @@ project's `AGENTS.md` (or `CLAUDE.md`) that tells the agent to call
   identifiers exist in the documentation, not whether it answers the
   question. `unreturned_identifiers` names identifiers that exist but are
   not on this page.
+  `grounding` checks query identifiers against installed source. When fenced
+  examples contain calls, `example_grounding` checks candidate names separately.
+  `verified` indicates a matching declaration. Check exports and signatures
+  before relying on it. Python uses AST inspection and Go and JavaScript-family
+  files use declaration patterns. `unknown` indicates incomplete evidence,
+  for example when scanning reaches the file limit.
   Pinned notes are always included; notes that do not fit are counted in
   `notes_omitted` and never truncated. Empty results state that the index does
   not cover the query, tell the agent not to answer from memory, and
