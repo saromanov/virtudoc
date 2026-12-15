@@ -1,8 +1,12 @@
 name: Release
 
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish to PyPI
+        required: true
+        type: string
 
 jobs:
   publish:
@@ -16,16 +20,20 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
 
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
 
       - name: Check tag matches package version
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
         run: |
           version=$(python -c "import virtudoc; print(virtudoc.__version__)")
-          if [ "v${version}" != "${GITHUB_REF_NAME}" ]; then
-            echo "tag ${GITHUB_REF_NAME} does not match package version v${version}" >&2
+          if [ "v${version}" != "${RELEASE_TAG}" ]; then
+            echo "tag ${RELEASE_TAG} does not match package version v${version}" >&2
             exit 1
           fi
 
