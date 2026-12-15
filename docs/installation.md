@@ -198,3 +198,19 @@ python -m venv .venv
 The kit includes no documentation or model. Bring local documents or an
 [index bundle](cli.md#preview-an-offline-bundle) separately. Keep the
 environment in place if its executable path is in your MCP configuration.
+
+### Verify a complete transfer without networking
+
+On a Linux host with Docker, prepare the Python 3.13 kit as above, then run
+these commands from the repository root.
+
+```bash
+docker pull python:3.13-slim
+scripts/offline-roundtrip.sh dist/offline
+```
+
+The build and image download need network access. The check installs the
+kit independently in two containers with `--network none`. Only the bundle
+moves from the sender to the receiver. The test verifies both documentation
+sources, version resolution and MCP results before and after a full rebuild.
+The Offline distribution workflow runs this check before uploading artifacts.
