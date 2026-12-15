@@ -162,3 +162,39 @@ on the first request for a library; the setup file is the only thing to keep in 
 A typical update loop: `virtudoc add ...` (or `remove`) → `virtudoc export`
 → commit the setup file. Colleagues get the change with their next pull and
 a single `virtudoc import`.
+
+## Install on a disconnected machine
+
+The offline kit contains VirtuDoc and its runtime dependencies as wheels.
+The target needs Python with venv, pip and SQLite FTS5. Use a matching OS,
+CPU architecture, Python minor version and compatible system libraries.
+The GitHub **Offline distribution** workflow builds for Linux x86-64 on
+Python 3.13. For another Linux target, build on a matching connected host
+with Bash, tar and sha256sum. From a clean checkout run
+
+```bash
+python -m venv .build-env
+source .build-env/bin/activate
+python -m pip install build
+scripts/build-offline.sh
+cd dist/offline
+sha256sum -c SHA256SUMS
+```
+
+Transfer the offline tarball and its trusted checksum to the destination.
+Compare the archive digest before extracting. In a clean directory, run
+
+```bash
+sha256sum virtudoc-*-offline-*.tar.gz
+tar -xzf virtudoc-*-offline-*.tar.gz
+cd virtudoc-*-offline-*/
+sha256sum -c SHA256SUMS
+python -m venv .venv
+.venv/bin/python -m pip install --no-index --find-links=wheels virtudoc
+.venv/bin/python -m pip check
+.venv/bin/virtudoc --help
+```
+
+The kit includes no documentation or model. Bring local documents or an
+[index bundle](cli.md#preview-an-offline-bundle) separately. Keep the
+environment in place if its executable path is in your MCP configuration.
