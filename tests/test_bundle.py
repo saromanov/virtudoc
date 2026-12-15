@@ -165,3 +165,42 @@ def test_bundle_preview_matches_filtered_sources(home, tmp_path, capsys):
         assert tar.getnames() == preview
         assert b"syntheticmarker" not in tar.extractfile("index.db").read()
     assert main(["export", "--dry-run"]) == 1
+
+
+def test_linked_sources_survive_offline_reindex(
+    home, docs_dir, tmp_path, capsys, monkeypatch, blocked_network
+):
+    from virtudoc.config import Config
+    from virtudoc.db import open_db
+
+    assert main(["add", str(docs_dir), "--name", "demo"]) == 0
+    for rank in (2, 3):
+        site = tmp_path / f"site {rank}"
+        site.mkdir()
+        (site / "page.md").write_text(f"secondarytopic{rank}")
+        (site / ".virtudocignore").write_text("private.md")
+        (site / "private.md").write_text("hidden")
+        assert main(["link-source", "demo", str(site), "--rank", str(rank), "--kind", "site"]) == 0
+    bundle = tmp_path / "offline.tar.gz"
+    assert main(["export", "--with-index", str(bundle), "--include-sources"]) == 0
+    for path in (docs_dir, tmp_path / "site 2", tmp_path / "site 3"):
+        path.rename(path.with_suffix(".old"))
+    monkeypatch.setenv(DATA_DIR_ENV, str(tmp_path / "receiver"))
+    capsys.readouterr()
+    assert main(["import", "--from-bundle", str(bundle)]) == 0
+    assert "unavailable" not in capsys.readouterr().err
+    with open_db(Config().db_path) as db:
+        rows = db.execute("SELECT * FROM library_sources ORDER BY rank").fetchall()
+        assert [(row["rank"], row["kind"]) for row in rows] == [(2, "site"), (3, "site")]
+        for row in rows:
+            dest = tmp_path / "receiver/sources"
+            assert (dest / row["source_path"]).is_relative_to(dest)
+            assert not (dest / row["source_path"] / "private.md").exists()
+            assert db.execute(
+                "SELECT 1 FROM documents WHERE rel_path = ?", (row["source_path"] + "/page.md",)
+            ).fetchone()
+    assert main(["reindex", "demo"]) == 0
+    assert "errors: 0" in capsys.readouterr().out
+    for rank in (2, 3):
+        assert main(["search", f"secondarytopic{rank}"]) == 0
+        assert f"secondarytopic{rank}" in capsys.readouterr().out

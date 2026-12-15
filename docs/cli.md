@@ -260,3 +260,9 @@ The preview lists archive members without writing the archive. Source copies
 follow the indexer's format, size, hidden-file and `.virtudocignore` rules.
 Symbolic links are skipped. The database still contains the entire index and
 notes. Refresh it after changing exclusions and review it before sharing.
+
+Bundles with `--include-sources` also carry documents registered via
+`link-source`. Import restores the primary and linked directories separately
+under `--sources-root` (default `~/.virtudoc/sources`), preserving rank and
+kind. Existing directories are left intact. Check warnings for unavailable
+sources before rebuilding. Older bundles may only contain primary sources.
