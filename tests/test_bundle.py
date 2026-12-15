@@ -141,3 +141,27 @@ def test_corrupt_bundle_keeps_existing_index(
     out = capsys.readouterr().out
     assert "local/keepme" in out
     assert "local/demo" not in out
+
+
+def test_bundle_preview_matches_filtered_sources(home, tmp_path, capsys):
+    docs = tmp_path / "source"
+    docs.mkdir()
+    for name in ("guide.md", "private.md", ".env", ".hidden.md", ".git/config.md", "raw.bin"):
+        path = docs / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("syntheticmarker" if name != "guide.md" else "public")
+    (docs / ".virtudocignore").write_text("private.md\n")
+    (docs / "alias.md").symlink_to(docs / "private.md")
+    assert main(["add", str(docs), "--name", "demo"]) == 0
+    capsys.readouterr()
+    bundle = tmp_path / "out" / "data.tar.gz"
+    args = ["export", "--with-index", str(bundle), "--include-sources"]
+    assert main([*args, "--dry-run"]) == 0
+    assert not bundle.parent.exists()
+    preview = capsys.readouterr().out.splitlines()[1:]
+    assert preview == ["index.db", "sources/local__demo/guide.md", "bundle.json"]
+    assert main(args) == 0
+    with tarfile.open(bundle) as tar:
+        assert tar.getnames() == preview
+        assert b"syntheticmarker" not in tar.extractfile("index.db").read()
+    assert main(["export", "--dry-run"]) == 1
