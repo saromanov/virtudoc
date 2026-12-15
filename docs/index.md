@@ -3,10 +3,14 @@
 VirtuDoc is a local documentation server for AI agents. It indexes
 documentation from local directories and git repositories into a SQLite
 database with FTS5 full-text search, and serves relevant fragments to an
-agent through MCP tools. Everything runs on your machine: no API keys, no
-cloud, no request limits.
+agent through MCP tools. Indexing and querying local files work without a
+network connection. The `fetch` command downloads remote documentation.
 
-Private and internal documentation never leaves your computer.
+An MCP client receives matching snippets and notes. If it uses a hosted
+model, that context may leave your machine. For a disconnected deployment,
+use a local client and model, [install the offline kit](installation.md#install-on-a-disconnected-machine)
+and [preview the documentation bundle](cli.md#preview-an-offline-bundle)
+before transferring it.
 
 ## What it gives an agent
 

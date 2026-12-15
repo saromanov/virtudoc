@@ -1,8 +1,8 @@
 # Verification guide for 0.3.0
 
-Hands-on checks for every feature of this release. Each section is
-self-contained; run from any scratch directory (the guide uses
-`/tmp/vd-verify`). Everything is offline except `fetch` (not used here).
+Run the examples in a scratch directory with synthetic data. Use a build
+from `main` for the offline transfer checks. The original `v0.3.0` tag
+predates the source export fixes. See the [release notes](release-notes-0.3.0.md).
 
 ```sh
 mkdir -p /tmp/vd-verify && cd /tmp/vd-verify
@@ -38,8 +38,8 @@ cat > pyproj/docs/guide.md <<'EOF'
 Call `connect()` to open a connection, then use `start_blocking()` to wait.
 EOF
 
-VIRTUDOC_HOME=/tmp/vd-verify/data $VIRTUDOC add /tmp/vd-verify/pyproj/docs --name mylib-docs
-VIRTUDOC_HOME=/tmp/vd-verify/data $VIRTUDOC search "connect start_blocking" --name mylib-docs
+VIRTUDOC_HOME=/tmp/vd-verify/data $VIRTUDOC add /tmp/vd-verify/pyproj/docs --name mylib
+VIRTUDOC_HOME=/tmp/vd-verify/data $VIRTUDOC search "connect start_blocking" --name mylib
 ```
 
 Then check grounding through MCP (see section 10) with `projectPath` =
@@ -162,11 +162,11 @@ VIRTUDOC_HOME=/tmp/vd-verify/data6 $VIRTUDOC unlink-source widget /tmp/vd-verify
 ## 7. Offline guarantee
 
 ```sh
-cd /home/sergey/saromanov/virtudoc
-.venv/bin/python -m pytest tests/test_offline.py -q
+# From the repository root with development dependencies installed
+python -m pytest tests/test_offline.py tests/test_bundle.py -q
 ```
 
-Expect `6 passed`. For the manual variant, run any CLI command with the
+Expect all tests to pass. For the manual variant, run a CLI command with the
 network unreachable (`unshare -rn virtudoc doctor` on Linux) — everything
 except `fetch` works, `fetch` fails.
 
@@ -192,8 +192,17 @@ VIRTUDOC_HOME=/tmp/vd-verify/data8b $VIRTUDOC doctor   # WARN ... source directo
 mv /tmp/vd-verify/repo-src.hidden /tmp/vd-verify/repo-src
 ```
 
-Redo with `export --with-index --include-sources` → after import, doctor is
-clean without the original directory existing.
+For a rebuildable copy, preview the files and then repeat the export
+without `--dry-run`.
+
+```sh
+VIRTUDOC_HOME=/tmp/vd-verify/data8 $VIRTUDOC export --with-index /tmp/vd-verify/full.tar.gz --include-sources --dry-run
+VIRTUDOC_HOME=/tmp/vd-verify/data8 $VIRTUDOC export --with-index /tmp/vd-verify/full.tar.gz --include-sources
+VIRTUDOC_HOME=/tmp/vd-verify/data8c $VIRTUDOC import --from-bundle /tmp/vd-verify/full.tar.gz
+VIRTUDOC_HOME=/tmp/vd-verify/data8c $VIRTUDOC reindex bundle-lib
+```
+
+Check for zero indexing errors and repeat the search on the receiving machine.
 
 Corruption check: flip one byte in the bundle and import → clear checksum
 error, destination data dir untouched.
