@@ -6,8 +6,11 @@ import sqlite3
 from pathlib import Path
 
 from .agents_hint import hint_path
-from .notes import note_statuses
-from .onboarding import ProjectScan
+from .calls import iter_calls
+from .coverage import IdentifierChecker
+from .grounding import verify
+from .notes import Note, check_note_evidence, note_statuses
+from .onboarding import LibraryMatch, ProjectScan
 from .search.engine import top_level_sections
 
 
@@ -34,9 +37,38 @@ def _write_block(path: Path, key: str, lines: list[str]) -> None:
         path.write_text(updated, encoding="utf-8")
 
 
+def _skip_reason(checker: IdentifierChecker, project: Path, match: LibraryMatch, note: Note) -> str:
+    check_note_evidence(checker, [note])
+    if note.missing_symbols or note.mentions_missing:
+        return "missing documentation"
+    if note.mentions_unverified:
+        return "no documented definition"
+    if "(" not in note.text:
+        return ""
+    result = verify(
+        checker.conn,
+        project,
+        match.library_id,
+        match.library_name,
+        note.text,
+        match.dependency.version,
+    )
+    if result.get("absent"):
+        return "missing from installed source"
+    checks = result.get("call_validation", [])
+    if any(item["status"] == "incompatible" for item in checks):
+        return "incompatible arguments"
+    if any(item["status"] != "compatible" for item in checks) or len(checks) != sum(
+        1 for _ in iter_calls(note.text)
+    ):
+        return "unverified call"
+    return ""
+
+
 def write_project_guides(
     conn: sqlite3.Connection, scan: ProjectScan, *, pinned: bool, questions: bool
-) -> None:
+) -> list[str]:
+    warnings = []
     target = hint_path(scan.project_path)
     matches = sorted(scan.matches, key=lambda match: match.library_id)
     if questions:
@@ -70,12 +102,18 @@ def write_project_guides(
         for match in matches:
             if match.status != "match":
                 continue
+            checker = IdentifierChecker(conn, match.library_id)
             for note in note_statuses(conn, match.library_id):
                 if (
                     note.pinned
                     and note.status == "current"
                     and note.scope_version in (None, match.doc_version)
                 ):
+                    reason = _skip_reason(checker, scan.project_path, match, note)
+                    if reason:
+                        warnings.append(f"Skipped {match.library_id} note #{note.id} ({reason})")
+                        continue
                     text = " ".join(note.text.split()).replace("<!--", "&lt;!--")
                     lines.append(f"- {match.library_id} ({match.doc_version}): {text}")
         _write_block(target, "pinned-notes", lines)
+    return warnings

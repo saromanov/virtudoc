@@ -167,7 +167,11 @@ Two optional flags imply `--agents-hint`.
   managed section of `QUESTIONS.md` with matched libraries and topics.
   Add custom questions outside the markers.
 - `--include-pinned-notes` writes current pinned notes for matching releases
-  to the agent file. This copies potentially private text into a project.
+  to the agent file. Notes with missing or unverified identifiers are
+  skipped. Recognized simple Python calls must also pass argument checks
+  against locally installed source. Skipped notes remain in VirtuDoc.
+  The CLI reports their IDs and reasons on stderr. Exported notes may
+  contain private text.
   Review the diff before sharing it. Rerun after changing notes, documents
   or dependencies to refresh the snapshot. Omitting the flag leaves an
   existing snapshot untouched.

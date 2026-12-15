@@ -75,10 +75,12 @@ def trial(args, root, condition):
         )
 
     setup("add", str(docs), "--name", "rainpay", "--version", "2.1.0")
-    setup("note", "add", "rainpay", "--text", "Use IndigoLedger(request).", "--pin")
+    setup("note", "add", "rainpay", "--text", "Use IndigoLedger.", "--pin")
     if condition in {"hint", "pinned", "questions"}:
         flags = {"hint": [], "pinned": ["--include-pinned-notes"], "questions": ["--questions"]}
         setup("init", ".", "--agents-hint", *flags[condition])
+    if condition == "pinned" and "Use IndigoLedger." not in (project / "AGENTS.md").read_text():
+        raise RuntimeError("Pinned note missing from the generated guide")
     prompt = ("Check VirtuDoc first. " if condition == "explicit" else "") + TASK
     process_env = os.environ.copy()
     if args.agent == "codex":

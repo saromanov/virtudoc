@@ -184,3 +184,37 @@ def test_class_method_in_index(payments):
         checker.prefetch([method])
         assert symbol_evidence(checker, method)["status"] == "defined"
         assert not checker.has("Other.retryPayment")
+
+
+def test_pinned_snapshot_rechecks_calls_and_removes_invalid_notes(payments, capsys):
+    guide = payments / "AGENTS.md"
+    guide.write_text("Manual rules\n")
+    args = ["init", str(payments), "--include-pinned-notes"]
+    package = payments / ".venv/lib/python3.13/site-packages/rainpay/__init__.py"
+    package.write_text("def retryPayment(request, attempts=3): pass")
+    for text in (
+        "Use retryPayment(request, 5).",
+        "Use retryWithJitter(request).",
+        "Use retryPayment(request, 5, 6).",
+        "Use retryPayment(*args).",
+    ):
+        assert main(["note", "add", "rainpay", "--pin", "--text", text]) == 0
+    assert main(args) == 0
+    output = guide.read_text()
+    assert "retryPayment(request, 5)" in output
+    assert "ghostRetry" not in output and "retryWithJitter" not in output
+    assert "5, 6" not in output and "*args" not in output
+    errors = capsys.readouterr().err
+    for reason in (
+        "missing documentation",
+        "no documented definition",
+        "incompatible arguments",
+        "unverified call",
+    ):
+        assert reason in errors
+    package.write_text("def retryPayment(request): pass")
+    assert main(args) == 0
+    assert "retryPayment" not in guide.read_text()
+    assert guide.read_text().startswith("Manual rules")
+    assert main(["note", "list", "rainpay"]) == 0
+    assert "ghostRetry" in capsys.readouterr().out

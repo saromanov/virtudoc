@@ -163,12 +163,14 @@ def cmd_init(args: argparse.Namespace, cfg: Config) -> int:
 
         try:
             with _open(cfg) as conn:
-                write_project_guides(
+                warnings = write_project_guides(
                     conn, scan, pinned=args.include_pinned_notes, questions=args.questions
                 )
         except (ValueError, OSError) as exc:
             print(f"error: cannot write project guides: {exc}", file=sys.stderr)
             return 1
+        for warning in warnings:
+            print(warning, file=sys.stderr)
         print("Updated project guides. Review generated content before committing.")
     return 1 if errors else 0
 
