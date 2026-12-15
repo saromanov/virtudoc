@@ -724,6 +724,16 @@ def cmd_mcp_config(args: argparse.Namespace, cfg: Config) -> int:
     import json
 
     command, base_args = _server_command()
+    if args.client == "codex":
+        print("Merge into ~/.codex/config.toml:", file=sys.stderr)
+        print("[mcp_servers.virtudoc]")
+        print("command =", json.dumps(command, ensure_ascii=False))
+        print("args =", json.dumps([*base_args, "serve"], ensure_ascii=False))
+        if os.environ.get(DATA_DIR_ENV):
+            print("\n[mcp_servers.virtudoc.env]")
+            print("VIRTUDOC_HOME =", json.dumps(str(data_dir().resolve()), ensure_ascii=False))
+        return 0
+
     server_entry: dict[str, object] = {
         "command": command,
         "args": [*base_args, "serve"],
@@ -1257,6 +1267,12 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser(
         "mcp-config",
         help="print a ready MCP client config snippet with the absolute server path",
+    )
+    p.add_argument(
+        "--client",
+        choices=("generic", "codex"),
+        default="generic",
+        help="emit mcpServers JSON (default) or Codex TOML",
     )
     p.set_defaults(func=cmd_mcp_config)
 

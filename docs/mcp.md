@@ -1,7 +1,7 @@
 # MCP Integration and Tools
 
 VirtuDoc speaks the Model Context Protocol, so any MCP-capable agent can
-use it: Claude Code, Cursor, OpenCode, VS Code and others.
+use it: Codex, Claude Code, Cursor, OpenCode, VS Code and others.
 
 ## Connecting
 
@@ -20,6 +20,40 @@ virtudoc mcp-config
 It prints a ready `mcpServers` block with the absolute server path and,
 when `VIRTUDOC_HOME` is set in your shell, an `env` block that pins the
 data directory for the agent.
+
+### Codex
+
+Use one of the following setup methods. For a CLI on your PATH and the
+default index, register it once with `codex mcp add virtudoc -- virtudoc serve`.
+
+For an absolute executable path or a custom index, run this command in the
+same environment you used for indexing.
+
+```bash
+virtudoc mcp-config --client codex
+```
+
+Merge the output into `~/.codex/config.toml`. Replace an existing
+`[mcp_servers.virtudoc]` table and its environment table if present.
+The command only prints the configuration. For example, with a custom index
+the output looks like this.
+
+```toml
+[mcp_servers.virtudoc]
+command = "/opt/tools/bin/virtudoc"
+args = ["serve"]
+
+[mcp_servers.virtudoc.env]
+VIRTUDOC_HOME = "/opt/virtudoc-data"
+```
+
+Check the registration with `codex mcp get virtudoc`. Start a new Codex
+session in the consuming project and ask it to use VirtuDoc to find a
+library from `virtudoc list` and cite a section. Confirm that it calls
+`find-library` and `get-library-docs`. See the
+[Codex MCP reference](https://developers.openai.com/codex/mcp/).
+
+### Claude Code and Cursor
 
 **Claude Code** — `.mcp.json` in the project root, or:
 
@@ -44,6 +78,8 @@ claude mcp add virtudoc --scope user -- virtudoc serve
   }
 }
 ```
+
+### OpenCode
 
 **OpenCode** — `opencode.json` (project root or `~/.config/opencode/`):
 

@@ -864,3 +864,30 @@ def test_doctor_reports_oversized_note(home, docs_dir, capsys):
     assert main(["doctor"]) == 0
     out = capsys.readouterr().out
     assert "split this note" in out
+
+
+def test_codex_config_pins_absolute_home(home, capsys, monkeypatch):
+    import tomllib
+
+    monkeypatch.chdir(home.parent)
+    monkeypatch.setenv("VIRTUDOC_HOME", "индекс docs")
+    monkeypatch.setattr("virtudoc.cli._server_command", lambda: (r"C:\My Tools\virtudoc.exe", []))
+    assert main(["mcp-config", "--client", "codex"]) == 0
+    config = tomllib.loads(capsys.readouterr().out)
+    assert config["mcp_servers"]["virtudoc"] == {
+        "command": r"C:\My Tools\virtudoc.exe",
+        "args": ["serve"],
+        "env": {"VIRTUDOC_HOME": str((home.parent / "индекс docs").resolve())},
+    }
+
+
+def test_codex_config_python_fallback(home, capsys, monkeypatch):
+    import tomllib
+
+    monkeypatch.delenv("VIRTUDOC_HOME", raising=False)
+    monkeypatch.setattr("virtudoc.cli._server_command", lambda: ("python", ["-m", "virtudoc"]))
+    assert main(["mcp-config", "--client", "codex"]) == 0
+    assert tomllib.loads(capsys.readouterr().out)["mcp_servers"]["virtudoc"] == {
+        "command": "python",
+        "args": ["-m", "virtudoc", "serve"],
+    }

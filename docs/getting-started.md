@@ -63,7 +63,7 @@ the expected version. If it diverges from the indexed docs version,
 ## 6. Connect an agent
 
 Add the MCP server to your agent (see [MCP integration](mcp.md) for
-copy-paste configs for Claude Code, Cursor and OpenCode), then ask the
+copy-paste configs for Codex, Claude Code, Cursor and OpenCode), then ask the
 agent about `mylib`. It will resolve the library id and fetch the docs
 itself.
 

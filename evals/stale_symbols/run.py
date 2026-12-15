@@ -8,8 +8,8 @@ Conditions:
   same session continues; old server build.
 * C — staleness with signals: same as B, v0.3.1 server (coverage fields).
 
-The agent must be able to run the ``claude`` CLI in headless mode with MCP
-(`claude -p ... --mcp-config ...`). Point ``VIRTUDOC_BIN`` at the server build
+Set VIRTUDOC_EVAL_AGENT to claude (default), opencode or codex.
+Point ``VIRTUDOC_BIN`` at the server build
 for condition B when it differs from the current checkout.
 
 Usage:
@@ -81,6 +81,77 @@ def _mcp_config(home: Path, server_bin: str | None) -> Path:
     return path
 
 
+def _call_codex(
+    agent: str, prompt: str, config: Path, resume: bool, model: str | None, timeout: int
+) -> str:
+    entry = json.loads(config.read_text())["mcpServers"]["virtudoc"]
+    session = config.with_name("codex-session")
+    command = [
+        agent,
+        "exec",
+        "--json",
+        "--skip-git-repo-check",
+        "--ignore-user-config",
+        "--sandbox",
+        "read-only",
+    ]
+    overrides = {
+        "command": entry["command"],
+        "args": entry["args"],
+        "env.VIRTUDOC_HOME": entry["env"]["VIRTUDOC_HOME"],
+        # Noninteractive exec cannot display prompts. Scope this to the two
+        # fixture lookups for this process, leaving the user config untouched.
+        "tools.find-library.approval_mode": "approve",
+        "tools.get-library-docs.approval_mode": "approve",
+    }
+    for key, value in overrides.items():
+        command.extend(
+            ["-c", f"mcp_servers.virtudoc.{key}={json.dumps(value, ensure_ascii=False)}"]
+        )
+    if model:
+        command.extend(["--model", model])
+    if resume:
+        command.extend(["resume", session.read_text().strip()])
+    result = subprocess.run(
+        [*command, prompt],
+        cwd=config.parent,
+        stdin=subprocess.DEVNULL,
+        check=True,
+        timeout=timeout,
+        capture_output=True,
+        text=True,
+    )
+    thread = answer = None
+    retrieved = False
+    for line in result.stdout.splitlines():
+        if not line.strip():
+            continue
+        event = json.loads(line)
+        if event["type"] == "thread.started":
+            thread = event["thread_id"]
+        elif event["type"] == "turn.failed":
+            raise RuntimeError(f"Codex turn failed: {event.get('error')}")
+        elif event["type"] == "item.completed":
+            item = event["item"]
+            if item["type"] == "agent_message":
+                answer = item["text"]
+            elif (
+                item["type"] == "mcp_tool_call"
+                and item["server"] == "virtudoc"
+                and item["tool"] == "get-library-docs"
+                and item["status"] == "completed"
+                and not (item.get("result") or {}).get("isError")
+            ):
+                retrieved = True
+    if not retrieved:
+        raise RuntimeError("Codex did not retrieve documentation")
+    if not answer or not answer.strip() or (not resume and not thread):
+        raise RuntimeError("Codex returned no answer or session ID")
+    if thread:
+        session.write_text(thread)
+    return answer
+
+
 def _call_agent(
     prompt: str,
     *,
@@ -95,6 +166,8 @@ def _call_agent(
         'Call VirtuDoc find-library with libraryName="eval", then get-library-docs '
         'with libraryId="local/eval". Use the latest MCP results. ' + prompt
     )
+    if Path(agent).stem == "codex":
+        return _call_codex(agent, prompt, config, resume, model, timeout)
     if Path(agent).stem == "opencode":
         entry = json.loads(config.read_text())["mcpServers"]["virtudoc"]
         settings = {

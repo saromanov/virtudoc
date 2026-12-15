@@ -36,6 +36,20 @@ python evals/stale_symbols/generate.py
 VIRTUDOC_EVAL_AGENT=opencode python evals/stale_symbols/run.py --runs 1 --conditions a c --model opencode-go/glm-5.3-flash
 ```
 
+To run with an authenticated Codex CLI, use the following command.
+
+```bash
+VIRTUDOC_EVAL_AGENT=codex python evals/stale_symbols/run.py --runs 1 --conditions a c
+```
+
+The runner uses `codex exec --json` with a read-only shell sandbox and
+per-run MCP settings. It preapproves only `find-library` and
+`get-library-docs` on the temporary VirtuDoc server for that process.
+It ignores the user configuration, keeps CLI
+authentication, and resumes the same Codex thread after reindexing.
+Codex may retain session history. A missing successful VirtuDoc lookup
+fails the run.
+
 The default agent is Claude CLI. Setting `VIRTUDOC_EVAL_AGENT=opencode`
 uses OpenCode with a temporary MCP config and only VirtuDoc tools enabled.
 Choose an authenticated model with `--model` or `VIRTUDOC_EVAL_MODEL`.

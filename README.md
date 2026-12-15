@@ -75,6 +75,20 @@ The MCP client starts `virtudoc serve` over stdio. Use the same
 `VIRTUDOC_HOME` for the CLI and the server so they see the same libraries.
 The default is `~/.virtudoc`.
 
+### Codex
+
+Register the local server with the Codex CLI, then start a new session.
+
+```bash
+codex mcp add virtudoc -- virtudoc serve
+codex mcp get virtudoc
+```
+
+If you use a custom index or Codex cannot find the executable, run
+`virtudoc mcp-config --client codex` from this checkout. Merge the generated
+TOML into `~/.codex/config.toml`, replacing any existing VirtuDoc entry.
+See the [Codex setup guide](https://github.com/saromanov/virtudoc/blob/main/docs/mcp.md#codex).
+
 ### OpenCode
 
 Merge this entry into your project's `opencode.json`. If OpenCode cannot
@@ -220,7 +234,7 @@ python -m pytest -q --cov=virtudoc
 ```
 
 For changes to agent behavior, see the [offline grounding checks](https://github.com/saromanov/virtudoc/tree/main/evals/grounding_contract)
-and [live OpenCode and Claude evaluations](https://github.com/saromanov/virtudoc/tree/main/evals/stale_symbols).
+and [live Codex, OpenCode, and Claude evaluations](https://github.com/saromanov/virtudoc/tree/main/evals/stale_symbols).
 Live evaluations use your configured model provider and may incur charges.
 
 When [reporting a bug](https://github.com/saromanov/virtudoc/issues), include

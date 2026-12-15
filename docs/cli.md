@@ -203,14 +203,13 @@ A real error still exits with `1` both with and without `--strict`.
 ## mcp-config — ready MCP client snippet
 
 ```bash
-virtudoc mcp-config
+virtudoc mcp-config [--client generic|codex]
 ```
 
-Prints a ready `mcpServers` block for Claude Code / Cursor / OpenCode
-configs: absolute path of the `virtudoc` binary as the `command` and,
-when `VIRTUDOC_HOME` is set, an `env` block pinning the data directory.
-Solves the two most common integration problems: the agent cannot find
-the binary and the agent using a different data directory.
+Choose `--client codex` for a TOML snippet for [Codex](mcp.md#codex).
+The default prints a JSON `mcpServers` block for Claude Code and Cursor.
+Both formats include the absolute executable path and preserve a custom
+`VIRTUDOC_HOME` so the agent can find the same index as the CLI.
 
 ## remove — delete a library
 
