@@ -13,61 +13,80 @@ points back to a file and section, so you can check the answer yourself.
 
 [Quickstart](#quickstart) · [Connect an agent](#connect-an-agent) · [CLI reference](https://github.com/saromanov/virtudoc/blob/main/docs/cli.md) · [Documentation](https://github.com/saromanov/virtudoc/tree/main/docs) · [Contributing](#contributing)
 
-![VirtuDoc terminal demo](https://raw.githubusercontent.com/saromanov/virtudoc/main/demo.gif)
-
-Use VirtuDoc when the answer depends on **your project**. For example, an
-internal SDK may have several releases, a method in the latest guide may be
-missing from the installed package, or your team may have a stricter retry
-policy than the SDK defaults.
-
-- **Find the right release.** Match indexed docs to project manifests and lockfiles.
-- **Check API names.** Compare identifiers in a question with installed source code.
-- **Keep team guidance nearby.** Attach notes to files and review them when the source changes.
-
-VirtuDoc uses SQLite FTS5 and BM25. Local indexing and search work offline
-without an API key, embedding model, or separate database server.
-[What data can leave my machine?](#privacy-and-network-access)
-
 ## Quickstart
 
-Install the CLI with [uv](https://docs.astral.sh/uv/guides/tools/).
+Ask your coding agent to retry a timed-out payment. How does it know which
+header keeps your payment service from charging the customer twice?
+
+**Try this prompt in Codex, OpenCode, Claude Code, or Cursor** after the setup below.
+
+> Use VirtuDoc to look up payments-demo 2.1.0. My first payment request timed
+> out. Write the curl command to retry it with the original key `order-42`.
+> Cite the file and section you used.
+
+**Expected answer** from the sample guide below, citing `payments.md → Payments → Retries`:
+
+```bash
+curl -X POST https://payments.example.test/v2/charges \
+  -H 'X-Payment-Replay: order-42'
+```
+
+The header name comes from your local guide. The URL is fictional.
+
+### 1. Install VirtuDoc and index the sample guide
+
+Run these commands in an empty directory using a POSIX shell and
+[uv](https://docs.astral.sh/uv/guides/tools/).
 
 ```bash
 uv tool install virtudoc
-```
-
-You can also use `pipx install virtudoc` or run `python -m pip install virtudoc`
-inside a virtual environment. VirtuDoc requires Python 3.11+ and SQLite with
-FTS5. CI covers Python 3.11–3.14. See the [installation guide](https://github.com/saromanov/virtudoc/blob/main/docs/installation.md)
-for Docker, source installs, and [offline kits](https://github.com/saromanov/virtudoc/blob/main/docs/installation.md#install-on-a-disconnected-machine).
-
-In an empty directory, create a sample guide and search it from a POSIX shell.
-
-```bash
 mkdir -p demo-docs
 cat > demo-docs/payments.md <<'DOC'
 # Payments
 
 ## Retries
 
-Retry a request at most three times. Reuse the same idempotency key.
+After a timeout, retry with POST https://payments.example.test/v2/charges.
+Send the original idempotency key in the X-Payment-Replay header.
+The key identifies the payment. A new key creates a second charge.
 DOC
 
 virtudoc add ./demo-docs --name payments-demo --version 2.1.0
+```
+
+### 2. Connect your agent and paste the prompt
+
+For Codex, register the server once and start a fresh session.
+
+```bash
+codex mcp add virtudoc -- virtudoc serve
+codex
+```
+
+For [OpenCode](#opencode), [Claude Code or Cursor](#claude-code-and-cursor),
+follow the linked setup and open a new session. Paste the [prompt above](#quickstart).
+Check the agent's tool history for `find-library` followed by `get-library-docs`.
+
+### 3. Check the answer against the guide
+
+```bash
 virtudoc search "idempotency key" --name payments-demo
 ```
 
-The result includes the section, file, and matching passage.
-
-```text
-Payments → Retries — payments.md
-Retry a request at most three times. Reuse the same idempotency key.
-```
+Try changing `X-Payment-Replay` to `X-Retry-Key` in `demo-docs/payments.md`.
+Ask the agent to look it up again in a fresh session. With automatic refresh
+enabled (the default), the next lookup should return the new header.
 
 For your own project, run `virtudoc add ./docs --name mylib` from the project
 root. Use the dependency name from your manifest to enable version matching.
 VirtuDoc reads Markdown, MDX, reStructuredText, plain text, and HTML.
 Git is optional.
+
+VirtuDoc requires Python 3.11+ and SQLite FTS5. Local indexing and search
+work offline. Your agent may send retrieved passages to its model provider.
+[Privacy](#privacy-and-network-access) · [Installation options and offline kits](https://github.com/saromanov/virtudoc/blob/main/docs/installation.md)
+
+![VirtuDoc terminal demo](https://raw.githubusercontent.com/saromanov/virtudoc/main/demo.gif)
 
 ## Connect an agent
 
@@ -117,14 +136,7 @@ For clients that require HTTP, `virtudoc serve --http` listens on
 `127.0.0.1:8765` by default. See the [MCP guide](https://github.com/saromanov/virtudoc/blob/main/docs/mcp.md)
 for transport options.
 
-### Try it with the sample guide
-
-> Use VirtuDoc to look up payments-demo. How many times can I retry a request?
-> Should I generate a new idempotency key? Cite the file and section.
-
-The answer should say **at most three retries, using the same key**, and
-cite **payments.md → Payments → Retries**. Check the agent's tool history for
-`find-library` followed by `get-library-docs`.
+### Project instructions
 
 When registering a library, add `--agents-hint` to write a short usage rule
 to the project's `AGENTS.md` or `CLAUDE.md`.
