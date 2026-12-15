@@ -39,7 +39,7 @@ uv tool install virtudoc
 You can also use `pipx install virtudoc` or run `python -m pip install virtudoc`
 inside a virtual environment. VirtuDoc requires Python 3.11+ and SQLite with
 FTS5. CI covers Python 3.11–3.14. See the [installation guide](https://github.com/saromanov/virtudoc/blob/main/docs/installation.md)
-for Docker and source installs.
+for Docker, source installs, and [offline kits](https://github.com/saromanov/virtudoc/blob/main/docs/installation.md#install-on-a-disconnected-machine).
 
 In an empty directory, create a sample guide and search it from a POSIX shell.
 
