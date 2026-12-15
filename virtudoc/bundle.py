@@ -141,33 +141,44 @@ def export_bundle(
         conn.row_factory = sqlite3.Row
         try:
             libraries = _library_rows(conn)
+            linked = conn.execute(
+                "SELECT library_id AS id, source_path, rank, kind FROM library_sources "
+                "ORDER BY library_id, rank, source_path"
+            ).fetchall()
         finally:
             conn.close()
         db_bytes = snapshot.stat().st_size
         db_sha = _sha256(snapshot)
         sources: list[dict[str, object]] = []
+        secondary: list[dict[str, object]] = []
         with nullcontext() if dry_run else tarfile.open(bundle, "w:gz") as tar:
             if tar is not None:
                 tar.add(str(snapshot), arcname=DB_MEMBER)
             if include_sources:
-                for library in libraries:
+                for number, library in enumerate([*libraries, *map(dict, linked)]):
                     lib_id = str(library["id"])
                     source = Path(str(library["source_path"]))
                     if not source.is_dir():
                         result.missing_sources.append((lib_id, str(source)))
                         continue
                     member = f"{SOURCES_MEMBER}/{_safe_name(lib_id)}"
+                    if "rank" in library:
+                        member = f"linked/{number}"
                     files, total = _pack_sources(tar, source, member, result)
-                    sources.append(
-                        {
-                            "library": lib_id,
-                            "path": member,
-                            "source_path": str(source),
-                            "files": files,
-                            "bytes": total,
-                        }
-                    )
-                    result.source_libraries += 1
+                    entry = {
+                        "library": lib_id,
+                        "path": member,
+                        "source_path": str(source),
+                        "files": files,
+                        "bytes": total,
+                    }
+                    if "rank" in library:
+                        secondary.append(
+                            {**entry, "rank": library["rank"], "kind": library["kind"]}
+                        )
+                    else:
+                        sources.append(entry)
+                        result.source_libraries += 1
                     result.source_files += files
                     result.source_bytes += total
             manifest = {
@@ -178,6 +189,8 @@ def export_bundle(
                 "database": {"name": DB_MEMBER, "sha256": db_sha, "bytes": db_bytes},
                 "libraries": libraries,
                 "sources": sources,
+                # Older readers must never install a secondary over the primary.
+                "linked_sources": secondary,
             }
             if tar is not None:
                 _write_manifest(tar, manifest)
@@ -288,35 +301,78 @@ def _install_db(dest: Path, bundled: Path, timestamp: str) -> Path | None:
     return backup
 
 
+def _relocate_secondary(conn: sqlite3.Connection, lib: str, old: str, dest: Path) -> None:
+    updated = conn.execute(
+        "UPDATE library_sources SET source_path = ? WHERE library_id = ? AND source_path = ?",
+        (str(dest), lib, old),
+    )
+    if not updated.rowcount:
+        raise BundleError(f"unregistered source for {lib}: {old}")
+    # Secondary documents and their anchors use absolute keys. Keep the
+    # stored hashes, line ranges and note review dates intact during relocation.
+    prefix = old.rstrip("/\\") + ("\\" if "\\" in old else "/")
+    for table in ("documents", "note_anchors"):
+        conn.execute(
+            f"UPDATE {table} SET rel_path = ? || substr(rel_path, ?) "
+            "WHERE library_id = ? AND substr(rel_path, 1, ?) = ?",
+            (str(dest) + os.sep, len(prefix) + 1, lib, len(prefix), prefix),
+        )
+
+
 def _install_sources(
     conn: sqlite3.Connection,
     root: Path,
     entries: list,
     sources_root: Path,
+    linked: list,
 ) -> int:
-    installed = 0
-    for entry in entries:
+    installed = set()
+    for number, entry in enumerate([*entries, *linked]):
         if not isinstance(entry, dict):
-            continue
+            raise BundleError("invalid source entry")
         library_id = str(entry.get("library") or "")
         member = str(entry.get("path") or "")
         if not library_id or not member:
-            continue
+            raise BundleError("missing source library or path")
         source = _safe_member(root, member)
-        dest = sources_root / _safe_name(library_id)
+        if not source.is_dir() and entry.get("files"):
+            raise BundleError(f"source files missing: {member}")
+        secondary = number >= len(entries)
+        if secondary and not entry.get("source_path"):
+            raise BundleError(f"missing linked source path: {member}")
+        name = f"linked-{number}" if secondary else _safe_name(library_id)
+        dest = _safe_member(sources_root, name)
+        if dest == sources_root.resolve():
+            raise BundleError(f"invalid source destination: {name}")
+        # A previous import may contain files removed from the new snapshot.
+        if dest.exists():
+            dest = Path(tempfile.mkdtemp(prefix=f"{name}-", dir=sources_root))
         if source.is_dir():
             shutil.copytree(source, dest, dirs_exist_ok=True)
         else:
             dest.mkdir(parents=True, exist_ok=True)
-        conn.execute("UPDATE libraries SET source_path = ? WHERE id = ?", (str(dest), library_id))
-        installed += 1
+        if secondary:
+            _relocate_secondary(conn, library_id, str(entry["source_path"]), dest)
+        else:
+            conn.execute(
+                "UPDATE libraries SET source_path = ? WHERE id = ?", (str(dest), library_id)
+            )
+        installed.add(library_id)
+    if linked:
+        conn.execute(
+            "UPDATE chunk_topics SET rel_path = (SELECT d.rel_path FROM chunks c "
+            "JOIN documents d ON c.document_id = d.id WHERE c.id = chunk_topics.rowid)"
+        )
     conn.commit()
-    return installed
+    return len(installed)
 
 
 def _missing_sources(conn: sqlite3.Connection) -> list[tuple[str, str]]:
     missing = []
-    for row in conn.execute("SELECT id, source_path FROM libraries ORDER BY id"):
+    for row in conn.execute(
+        "SELECT id, source_path FROM libraries UNION ALL "
+        "SELECT library_id, source_path FROM library_sources ORDER BY id"
+    ):
         source = Path(row["source_path"])
         if not source.is_dir():
             missing.append((row["id"], str(source)))
@@ -351,7 +407,6 @@ def import_bundle(cfg: Config, bundle: Path, *, sources_root: Path | None = None
             )
         _check_integrity(bundled_db)
         timestamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
-        backup = _install_db(cfg.db_path, bundled_db, timestamp)
         target_root = (
             Path(sources_root).expanduser().resolve()
             if sources_root is not None
@@ -359,14 +414,18 @@ def import_bundle(cfg: Config, bundle: Path, *, sources_root: Path | None = None
         )
         entries = manifest.get("sources") or []
         if not isinstance(entries, list):
-            entries = []
-        conn = open_db(cfg.db_path)
+            raise BundleError("invalid sources in manifest")
+        linked = manifest.get("linked_sources", [])
+        if not isinstance(linked, list):
+            raise BundleError("invalid linked_sources in manifest")
+        conn = open_db(bundled_db)
         try:
-            installed = _install_sources(conn, root, entries, target_root)
+            installed = _install_sources(conn, root, entries, target_root, linked)
             libraries = conn.execute("SELECT COUNT(*) FROM libraries").fetchone()[0]
             missing = _missing_sources(conn)
         finally:
             conn.close()
+        backup = _install_db(cfg.db_path, bundled_db, timestamp)
     return BundleImport(
         path=bundle,
         version=version,
