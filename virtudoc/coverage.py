@@ -176,6 +176,11 @@ class IdentifierChecker:
             spec.name,
             case_sensitive=spec.case_sensitive,
         )
+        if not found and "." in spec.name:
+            # A class and its method need not occur as one literal token.
+            from .evidence import scan_evidence
+
+            found = scan_evidence(self, spec)["status"] == "defined"
         self.cache[spec.cache_key] = found
         return found
 
@@ -220,7 +225,10 @@ class IdentifierChecker:
             ).fetchall()
             present = {row["symbol"] for row in rows}
             for spec, key in zip(batch, keys, strict=True):
-                self.cache[spec.cache_key] = key in present
+                if "." in spec.name and key not in present:
+                    self.has(spec)
+                else:
+                    self.cache[spec.cache_key] = key in present
 
 
 def _code_ranges(text: str) -> list[tuple[int, int]]:

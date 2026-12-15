@@ -9,7 +9,7 @@ from contextlib import closing
 from pathlib import Path
 
 from . import __version__
-from .agents_hint import ensure_agents_hint
+from .agents_hint import ensure_agents_hint, hint_path
 from .config import DATA_DIR_ENV, Config, data_dir
 from .coverage import extract_identifiers
 from .db import UnsupportedSQLiteError, open_db
@@ -151,8 +151,25 @@ def cmd_init(args: argparse.Namespace, cfg: Config) -> int:
         print(line)
     for error in errors:
         print(f"error: {error}", file=sys.stderr)
-    if args.agents_hint and not _print_agents_hint(project):
+    if (args.questions or args.include_pinned_notes) and hint_path(project).is_symlink():
+        print("error: cannot write project guides through a symlink", file=sys.stderr)
         return 1
+    if (args.agents_hint or args.include_pinned_notes or args.questions) and not _print_agents_hint(
+        project
+    ):
+        return 1
+    if args.include_pinned_notes or args.questions:
+        from .project_guides import write_project_guides
+
+        try:
+            with _open(cfg) as conn:
+                write_project_guides(
+                    conn, scan, pinned=args.include_pinned_notes, questions=args.questions
+                )
+        except (ValueError, OSError) as exc:
+            print(f"error: cannot write project guides: {exc}", file=sys.stderr)
+            return 1
+        print("Updated project guides. Review generated content before committing.")
     return 1 if errors else 0
 
 
@@ -751,7 +768,7 @@ def cmd_mcp_config(args: argparse.Namespace, cfg: Config) -> int:
 
 def cmd_doctor(args: argparse.Namespace, cfg: Config) -> int:
     with _open(cfg) as conn:
-        result = run_doctor(conn, cfg, leaks=bool(getattr(args, "leaks", False)))
+        result = run_doctor(conn, cfg, leaks=args.leaks, notes=args.notes)
     print("virtudoc doctor")
     for line in result.lines:
         print(line)
@@ -1116,6 +1133,16 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="add the virtudoc recommendation block to the project's AGENTS.md",
     )
+    p.add_argument(
+        "--include-pinned-notes",
+        action="store_true",
+        help="copy current pinned notes for matching releases into the agent file",
+    )
+    p.add_argument(
+        "--questions",
+        action="store_true",
+        help="generate QUESTIONS.md and link it from the agent file",
+    )
     p.set_defaults(func=cmd_init)
 
     p = sub.add_parser("update", help="incremental reindexing")
@@ -1279,6 +1306,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="scan the indexed chunks for secret-shaped content (masked output)",
     )
+    p.add_argument("--notes", action="store_true", help="check note identifiers against docs")
     p.set_defaults(func=cmd_doctor)
 
     p = sub.add_parser(

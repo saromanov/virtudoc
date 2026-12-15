@@ -8,11 +8,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .config import Config, data_dir
+from .coverage import IdentifierChecker
 from .fetcher import PIN_FILE, read_pinned_branch
 from .gitstate import git_state
 from .indexer.indexer import load_index_failures
 from .leaks import scan_index
-from .notes import note_statuses
+from .notes import check_note_evidence, note_statuses
 from .tokens import estimate_tokens
 from .versions import dependency_status, extract_dep_spec, extract_dep_version, version_status
 
@@ -144,7 +145,9 @@ def _report_leaks(result: CheckResult, conn: sqlite3.Connection, cfg: Config) ->
         )
 
 
-def run_doctor(conn: sqlite3.Connection, cfg: Config, leaks: bool = False) -> CheckResult:
+def run_doctor(
+    conn: sqlite3.Connection, cfg: Config, leaks: bool = False, notes: bool = False
+) -> CheckResult:
     result = CheckResult()
     base = data_dir()
     result.info(f"data directory: {base}")
@@ -195,6 +198,18 @@ def run_doctor(conn: sqlite3.Connection, cfg: Config, leaks: bool = False) -> Ch
                     shown += f", ... ({len(failures) - 3} more)"
                 result.warn(f"{lib['id']}: files failed to index: {shown}")
             notes_for_library = note_statuses(conn, lib["id"])
+            if notes:
+                scoped = [n for n in notes_for_library if n.scope_version in (None, lib["version"])]
+                check_note_evidence(IdentifierChecker(conn, lib["id"]), scoped)
+                for note in scoped:
+                    for label, names in (
+                        ("missing", note.mentions_missing),
+                        ("unverified", note.mentions_unverified),
+                    ):
+                        if names:
+                            result.warning(
+                                f"{lib['id']}: note #{note.id} {label}: {', '.join(names)}"
+                            )
             stale = [note for note in notes_for_library if note.status == "stale"]
             limit = cfg.get_int("notes.max_note_tokens")
             for note in notes_for_library:

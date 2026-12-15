@@ -212,7 +212,7 @@ def _fetch_candidates(
     if library_id:
         sql += " AND c.library_id = ?"
         params.append(library_id)
-    sql += " ORDER BY rank"
+    sql += " ORDER BY rank, c.library_id, d.rel_path, c.ord, c.id"
     if limit is not None:
         sql += " LIMIT ?"
         params.append(limit)

@@ -569,3 +569,18 @@ def test_numbered_modules_rank_by_exact_topic(conn):
             assert result.snippets[0].source == f"module_{i}.md"
             expected = task["expected_symbol"] or "was removed"
             assert any(expected in item.text for item in result.snippets[:2])
+
+
+def test_equal_scores_are_ordered_by_path_after_update(conn, tmp_path):
+    from virtudoc.indexer.chunker import Chunker
+    from virtudoc.indexer.indexer import add_library, index_library
+
+    docs = tmp_path / "ties"
+    docs.mkdir()
+    (docs / "z.md").write_text("duplicate marker")
+    library = add_library(conn, docs, "ties")
+    index_library(conn, library, Chunker())
+    (docs / "a.md").write_text("duplicate marker")
+    index_library(conn, library, Chunker())
+    result = search(conn, "duplicate", library_id=library)
+    assert [s.source for s in result.snippets] == ["a.md", "z.md"]

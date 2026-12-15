@@ -10,6 +10,7 @@ from .coverage import (
     IdentifierChecker,
     anchorable_identifier,
     extract_identifier_specs,
+    identifier_in_texts,
     library_has_identifier,
 )
 from .db import (
@@ -18,6 +19,7 @@ from .db import (
     source_fingerprint,
     utc_now,
 )
+from .evidence import symbol_evidence
 from .search.engine import _TOKEN_RE, MIN_TOPIC_PREFIX, _stem, search, tokenize
 from .tokens import estimate_tokens
 
@@ -72,6 +74,8 @@ class Note:
     symbols: list[str] = field(default_factory=list)
     missing_symbols: list[str] = field(default_factory=list)
     mentions_missing: list[str] = field(default_factory=list)
+    mentions_unverified: list[str] = field(default_factory=list)
+    call_validation: list[dict] = field(default_factory=list)
 
     @property
     def reviewed_or_created(self) -> str:
@@ -105,6 +109,24 @@ class NotesPayload:
     notes: list[Note] = field(default_factory=list)
     omitted: int = 0
     warning: str | None = None
+    evidence: dict = field(default_factory=dict)
+
+
+def check_note_evidence(checker: IdentifierChecker, notes: list[Note], query_specs=()) -> dict:
+    evidence = {}
+    for spec in query_specs:
+        evidence[spec.name] = symbol_evidence(checker, spec)
+    for note in notes:
+        for spec in extract_identifier_specs(note.text):
+            if spec.name not in evidence:
+                evidence[spec.name] = symbol_evidence(checker, spec)
+            status = evidence[spec.name]["status"]
+            if status == "absent":
+                if spec.name not in note.missing_symbols and spec.name not in note.mentions_missing:
+                    note.mentions_missing.append(spec.name)
+            elif status != "defined":
+                note.mentions_unverified.append(spec.name)
+    return evidence
 
 
 def build_notes_payload(
@@ -113,6 +135,7 @@ def build_notes_payload(
     query: str,
     *,
     coverage: Coverage,
+    limit: int = 8,
     budget: int = 800,
     pinned_budget: int = 400,
     checker: IdentifierChecker | None = None,
@@ -127,8 +150,15 @@ def build_notes_payload(
         checker=checker,
     )
     apply_mentions_missing(selection.notes, coverage.missing)
+    evidence = check_note_evidence(
+        checker or IdentifierChecker(conn, library_id),
+        selection.notes,
+        extract_identifier_specs(query, limit=limit),
+    )
     warning = NOTES_WARNING.format(count=selection.stale_count) if selection.stale_count else None
-    return NotesPayload(notes=selection.notes, omitted=selection.omitted, warning=warning)
+    return NotesPayload(
+        notes=selection.notes, omitted=selection.omitted, warning=warning, evidence=evidence
+    )
 
 
 @dataclass
@@ -860,7 +890,8 @@ def apply_mentions_missing(notes: list[Note], missing_identifiers: list[str]) ->
         note.mentions_missing = [
             identifier
             for identifier in missing_identifiers
-            if identifier not in note.missing_symbols and identifier in note.text
+            if identifier not in note.missing_symbols
+            and identifier_in_texts(identifier, [note.text])
         ]
 
 
@@ -881,6 +912,10 @@ def note_payload(note: Note) -> dict:
         payload["symbols"] = note.symbols
     if note.missing_symbols:
         payload["missing_symbols"] = note.missing_symbols
+    if note.mentions_unverified:
+        payload["mentions_unverified"] = note.mentions_unverified
+    if note.call_validation:
+        payload["call_validation"] = note.call_validation
     if note.mentions_missing:
         payload["mentions_missing"] = note.mentions_missing
     return payload

@@ -16,6 +16,7 @@ import re
 import sqlite3
 from pathlib import Path
 
+from .calls import validate_calls
 from .config import Config
 from .coverage import extract_identifiers
 from .versions import _venv_site_packages, normalize_name
@@ -94,15 +95,18 @@ def verify(
     confirmed = [name for name in identifiers if cache[name][0] == "confirmed"]
     absent = [name for name in identifiers if cache[name][0] == "absent"]
     unknown = [name for name in identifiers if cache[name][0] == "unknown"]
+    locations = {
+        name: cache[name][1] for name in confirmed[:MAX_SOURCE_LOCATIONS] if cache[name][1]
+    }
+    checks = validate_calls(root, locations, query) if origin == "virtualenv" and locations else []
     return {
         "status": "code_contradicts" if absent else "unknown" if unknown else "verified",
         **({"unknown": unknown} if unknown else {}),
         "origin": origin,
         "confirmed": confirmed,
         "absent": absent,
-        "source_locations": {
-            name: cache[name][1] for name in confirmed[:MAX_SOURCE_LOCATIONS] if cache[name][1]
-        },
+        "source_locations": locations,
+        **({"call_validation": checks} if checks else {}),
     }
 
 
@@ -233,11 +237,16 @@ _DECL = re.compile(
 _LITERAL = re.compile(r"""//[^\n]*|/\*.*?\*/|`[^`]*`|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""", re.S)
 
 
+def strip_literals(text: str) -> str:
+    """Remove comments and strings from Go and JS-family declaration candidates."""
+    return _LITERAL.sub(lambda m: "\n" * m[0].count("\n") or " ", text)
+
+
 def _declarations(path, text):
     if path.suffix.lower() in {".py", ".pyi"}:
         yield from _python_declarations(ast.parse(text).body)
     else:
-        code = _LITERAL.sub(lambda m: "\n" * m[0].count("\n") or " ", text)
+        code = strip_literals(text)
         for match in _DECL.finditer(code):
             yield match[1], code.count("\n", 0, match.start(1)) + 1
 

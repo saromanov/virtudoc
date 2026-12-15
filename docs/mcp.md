@@ -266,8 +266,26 @@ Fragments mode returns:
   unchecked and appear in neither list.
   `matched` means every identifier exists in the documentation, not that the
   documentation fully answers the question.
-- Notes that mention an identifier from `missing_identifiers` carry
-  `mentions_missing`.
+- `symbol_evidence` covers query identifiers and identifiers extracted
+  from returned notes. It searches the selected release across pages.
+  `defined` means a declaration was recognized in a fenced block.
+  A Python function may include its documented `signature`. `example_only`
+  identifies usage without a definition. `mentioned` indicates a textual
+  reference only. Neither implies a signature. `absent` means no mention
+  was found. `unknown` includes exhausted scans (64 candidate chunks per
+  identifier). Source paths and line ranges refer to the supporting chunk.
+- A note may carry `mentions_missing` and `mentions_unverified` even if
+  the question never names those symbols. Removed anchors are reported in
+  `missing_symbols`. A current note can still contain an invalid call.
+- Each snippet repeats `library_id` and `documentation_version` so clients
+  can retain provenance when combining results from separate lookups.
+- `call_validation` on grounding records and notes reports static Python
+  argument binding for simple calls to top-level functions. `compatible`
+  describes argument shape only. `incompatible` provides a reason and
+  overrides any recommendation based on `verified`. An unsupported call
+  may be `unknown` or omitted. Methods, decorators, dynamic arguments and
+  runtime types require independent checks. No dependency code is executed.
+  Optional parameters display placeholder defaults in installed signatures.
 - Team notes carry `status` (`current`/`stale`/`unknown`), `stale_reason`,
   `stale_details` (up to five paths, symbols or library ids, depending on the
   reason) and anchors. `notes_warning` appears when any note is stale. See
@@ -325,7 +343,7 @@ Fragments mode returns:
   `library_id` →
   `documentation_version` → `query` → `mode`/`page`/`section` → `coverage` →
   `missing_identifiers` → `unreturned_identifiers` → `message` →
-  `notes_warning` → `notes` → `notes_omitted` → `snippets`/`sections` →
+  `symbol_evidence` → `notes_warning` → `notes` → `notes_omitted` → `snippets`/`sections` →
   `total_tokens` → `total_matches` → `has_more`.
 
 Outline mode (`mode: "outline"`) returns the section tree with chunk counts

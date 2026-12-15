@@ -88,6 +88,8 @@ def doc_payload(
     payload["unreturned_identifiers"] = coverage.unreturned
     if message:
         payload["message"] = message
+    if notes.evidence:
+        payload["symbol_evidence"] = notes.evidence
     if notes.warning:
         payload["notes_warning"] = notes.warning
     payload["notes"] = [note_payload(note) for note in notes.notes]

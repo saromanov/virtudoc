@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import ipaddress
 import os
-import re
 import secrets
 import sqlite3
 import sys
@@ -18,6 +17,7 @@ from . import __version__
 from .config import Config, data_dir
 from .coverage import IdentifierChecker, assess
 from .db import open_db
+from .evidence import example_calls
 from .fetcher import ensure_pinned_checkout
 from .grounding import verify
 from .indexer.chunker import Chunker
@@ -93,18 +93,12 @@ GET_DOCS_DESCRIPTION = (
     "or 'skipped' (no checkable identifiers in the query). "
     "Apply the same rules to example_grounding for calls in returned code blocks. "
     "Never recommend absent calls, even if a documentation example uses them. "
+    "Check symbol_evidence even when matched. Only defined can document a signature. "
+    "Never infer a signature from mentioned, example_only, absent or unknown. "
+    "Note status current describes freshness only. Check mentions_unverified, mentions_missing "
+    "and call_validation. Never recommend incompatible calls, even when verified. "
     "Respect coverage and grounding; never fill gaps from memory."
 )
-
-
-def _example_calls(texts: list[str]) -> str:
-    calls = {}
-    for text in texts:
-        for block in re.finditer(r"(?ms)^ *(\x60{3,}|~{3,})[^\n]*\n(.*?)^ *\1 *$", text):
-            for name in re.findall(r"\b([A-Za-z_]\w*)\s*\(", block[2]):
-                if name not in {"print", "len", "range", "if", "for", "while", "return"}:
-                    calls[name] = None
-    return " ".join(f"{name}()" for name in calls)
 
 
 def _project_payload(project: Path, resolved: ResolvedVersion) -> dict[str, str]:
@@ -272,6 +266,24 @@ def build_server(config: Config) -> MCPServer:
             warning = mismatch_payload(conn, libraryId, project_path=projectPath)
             grounding = _grounding_payload(conn, config, lib, query, projectPath)
             limit = config.get_int("coverage.max_identifiers")
+
+            def response_notes(coverage):
+                notes = build_notes_payload(
+                    conn,
+                    libraryId,
+                    query,
+                    coverage=coverage,
+                    limit=limit,
+                    budget=config.get_int("notes.max_tokens"),
+                    pinned_budget=config.get_int("notes.pinned_max_tokens"),
+                    checker=checker,
+                )
+                for note in notes.notes:
+                    if "(" in note.text:
+                        checked = _grounding_payload(conn, config, lib, note.text, projectPath)
+                        note.call_validation = checked.get("call_validation", [])
+                return notes
+
             if mode == "outline":
                 tree = library_outline(conn, libraryId, section=section)
                 coverage = assess(
@@ -284,15 +296,7 @@ def build_server(config: Config) -> MCPServer:
                     limit=limit,
                     checker=checker,
                 )
-                notes = build_notes_payload(
-                    conn,
-                    libraryId,
-                    query,
-                    coverage=coverage,
-                    budget=config.get_int("notes.max_tokens"),
-                    pinned_budget=config.get_int("notes.pinned_max_tokens"),
-                    checker=checker,
-                )
+                notes = response_notes(coverage)
                 return doc_payload(
                     warning,
                     grounding=grounding,
@@ -333,15 +337,7 @@ def build_server(config: Config) -> MCPServer:
                 limit=limit,
                 checker=checker,
             )
-            notes = build_notes_payload(
-                conn,
-                libraryId,
-                query,
-                coverage=coverage,
-                budget=config.get_int("notes.max_tokens"),
-                pinned_budget=config.get_int("notes.pinned_max_tokens"),
-                checker=checker,
-            )
+            notes = response_notes(coverage)
             message = coverage_message(
                 coverage, page=result.page, has_fragments=bool(result.snippets)
             )
@@ -350,7 +346,7 @@ def build_server(config: Config) -> MCPServer:
                 "total_matches": result.total_matches,
                 "has_more": result.has_more,
             }
-            example_query = _example_calls(texts)
+            example_query = example_calls(texts)
             if example_query:
                 trailing["example_grounding"] = _grounding_payload(
                     conn, config, lib, example_query, projectPath
@@ -379,6 +375,8 @@ def build_server(config: Config) -> MCPServer:
                 body_key="snippets",
                 body=[
                     {
+                        "library_id": libraryId,
+                        "documentation_version": lib["version"],
                         "heading_path": snippet.heading_path,
                         "source": snippet.source,
                         "source_rank": snippet.source_rank,

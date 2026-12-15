@@ -140,7 +140,7 @@ symbol anchor disappeared unless `--reanchor` is passed. See
 ## init — project onboarding
 
 ```bash
-virtudoc init [path] [--link] [--agents-hint]
+virtudoc init [path] [--link] [--agents-hint] [--questions] [--include-pinned-notes]
 ```
 
 Scans every supported dependency manifest in the project directory
@@ -160,6 +160,17 @@ lockfile path. `path` defaults to the current directory. Pass
 `--agents-hint` to write the virtudoc recommendation block to the project's
 `AGENTS.md` (see `add`). The block is written only after a successful scan: a
 directory that holds no supported manifest fails without writing anything.
+
+Two optional flags imply `--agents-hint`.
+
+- `--questions` adds a routing instruction and creates or updates the
+  managed section of `QUESTIONS.md` with matched libraries and topics.
+  Add custom questions outside the markers.
+- `--include-pinned-notes` writes current pinned notes for matching releases
+  to the agent file. This copies potentially private text into a project.
+  Review the diff before sharing it. Rerun after changing notes, documents
+  or dependencies to refresh the snapshot. Omitting the flag leaves an
+  existing snapshot untouched.
 
 Exit code is `0` when the scan succeeds (drift is reported, not treated as a
 failure) and `1` when the directory is missing or holds no supported
@@ -196,9 +207,16 @@ stale note fail the run:
 
 ```bash
 virtudoc doctor --strict
+virtudoc doctor --notes --strict
 ```
 
 A real error still exits with `1` both with and without `--strict`.
+
+With `--notes`, doctor checks references in version-applicable notes against
+the indexed documentation, including identifiers absent from the current
+query. Missing names and names without a definition are warnings. This
+command checks documentation evidence only. MCP also checks simple calls
+against installed Python code when a project is available.
 
 ## mcp-config — ready MCP client snippet
 

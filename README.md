@@ -129,6 +129,13 @@ cite **payments.md → Payments → Retries**. Check the agent's tool history fo
 When registering a library, add `--agents-hint` to write a short usage rule
 to the project's `AGENTS.md` or `CLAUDE.md`.
 
+To help an agent find project rules before choosing a tool, run
+`virtudoc init . --questions`. Add `--include-pinned-notes` only if you
+want current pinned notes copied into the project. Review the generated
+files for private information before committing them. The
+[agent adoption evaluation](https://github.com/saromanov/virtudoc/tree/main/evals/agent_adoption)
+compares both options with an unprompted baseline.
+
 ## How to read an MCP response
 
 `find-library` resolves a library ID for the consuming project. Pass
@@ -141,9 +148,15 @@ sections, then narrow the query with `section`.
 | --- | --- |
 | `version_not_indexed` or `version_mismatch` | Confirm the release before using an example from another version. |
 | `coverage` and `missing_identifiers` | Check whether the docs mention the requested names. A match alone cannot establish that the passage answers the question. |
+| `symbol_evidence` | Distinguish a documented definition from an example or a passing mention. |
+| `call_validation` | Check whether a simple Python call fits the installed declaration, including calls in team notes. |
 | `grounding` | Inspect which query identifiers the installed source confirms or contradicts. |
 | `example_grounding` | Check calls extracted from fenced examples separately, even when the question names no function. |
 | `notes_warning` | Review team notes whose source has changed. |
+
+Each snippet carries its own `library_id` and `documentation_version`.
+Run `virtudoc doctor --notes --strict` to flag unsupported references
+before sharing notes.
 
 **Source checks on `main`.** The declaration checks and `example_grounding`
 were added after the `v0.3.0` tag. Python checks use the AST. Go and
