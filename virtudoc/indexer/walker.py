@@ -127,6 +127,8 @@ def walk_source(source: Path) -> WalkResult:
             if rules.ignored(rel_path, is_dir=False):
                 continue
             path = Path(root, filename)
+            if path.is_symlink() or not path.is_file():
+                continue
             try:
                 file_stat = path.stat()
             except OSError:

@@ -246,3 +246,17 @@ are not exported: recreate them with `virtudoc init --link`.
 `import` registers and indexes every entry, replacing same-named libraries and
 upserting their notes by text — safe to re-run. See
 [Team bootstrap](installation.md#team-bootstrap-one-file-one-command).
+
+### Preview an offline bundle
+
+```bash
+virtudoc update
+virtudoc doctor --leaks
+virtudoc export --with-index docs.tar.gz --include-sources --dry-run
+virtudoc export --with-index docs.tar.gz --include-sources
+```
+
+The preview lists archive members without writing the archive. Source copies
+follow the indexer's format, size, hidden-file and `.virtudocignore` rules.
+Symbolic links are skipped. The database still contains the entire index and
+notes. Refresh it after changing exclusions and review it before sharing.

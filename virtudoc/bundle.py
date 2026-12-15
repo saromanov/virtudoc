@@ -9,6 +9,7 @@ import sqlite3
 import tarfile
 import tempfile
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -16,6 +17,7 @@ from pathlib import Path, PurePosixPath
 from . import __version__
 from .config import Config, data_dir
 from .db import open_db, utc_now
+from .indexer.walker import walk_source
 
 BUNDLE_SCHEMA = "virtudoc-bundle"
 BUNDLE_FORMAT = 1
@@ -41,6 +43,7 @@ class BundleExport:
     source_libraries: int = 0
     source_files: int = 0
     source_bytes: int = 0
+    preview: list[str] = field(default_factory=list)
     missing_sources: list[tuple[str, str]] = field(default_factory=list)
 
 
@@ -95,17 +98,18 @@ def _library_rows(conn: sqlite3.Connection) -> list[dict[str, object]]:
     return [dict(row) for row in rows]
 
 
-def _pack_sources(tar: tarfile.TarFile, source: Path, member: str) -> tuple[int, int]:
+def _pack_sources(
+    tar: tarfile.TarFile | None, source: Path, member: str, result: BundleExport
+) -> tuple[int, int]:
     files, total = 0, 0
-    for root, _dirs, names in os.walk(source, followlinks=False):
-        for name in sorted(names):
-            path = Path(root) / name
-            if path.is_symlink() or not path.is_file():
-                continue
-            arcname = f"{member}/{path.relative_to(source).as_posix()}"
-            tar.add(str(path), arcname=arcname, recursive=False)
-            files += 1
-            total += path.stat().st_size
+    for doc in walk_source(source).files:
+        arcname = f"{member}/{doc.rel_path}"
+        if tar is None:
+            result.preview.append(arcname)
+        else:
+            tar.add(doc.path, arcname=arcname, recursive=False)
+        files += 1
+        total += doc.size
     return files, total
 
 
@@ -117,13 +121,16 @@ def _write_manifest(tar: tarfile.TarFile, manifest: dict[str, object]) -> None:
     tar.addfile(info, io.BytesIO(payload))
 
 
-def export_bundle(cfg: Config, bundle: Path, *, include_sources: bool = False) -> BundleExport:
+def export_bundle(
+    cfg: Config, bundle: Path, *, include_sources: bool = False, dry_run: bool = False
+) -> BundleExport:
     """Pack the index database and, optionally, library sources into a tarball."""
     db_path = cfg.db_path
     if not db_path.is_file():
         raise BundleError(f"index database not found: {db_path}")
     bundle = Path(bundle).expanduser()
-    bundle.parent.mkdir(parents=True, exist_ok=True)
+    if not dry_run:
+        bundle.parent.mkdir(parents=True, exist_ok=True)
     result = BundleExport(
         path=bundle, libraries=0, db_bytes=0, bundle_bytes=0, include_sources=include_sources
     )
@@ -139,8 +146,9 @@ def export_bundle(cfg: Config, bundle: Path, *, include_sources: bool = False) -
         db_bytes = snapshot.stat().st_size
         db_sha = _sha256(snapshot)
         sources: list[dict[str, object]] = []
-        with tarfile.open(bundle, "w:gz") as tar:
-            tar.add(str(snapshot), arcname=DB_MEMBER)
+        with nullcontext() if dry_run else tarfile.open(bundle, "w:gz") as tar:
+            if tar is not None:
+                tar.add(str(snapshot), arcname=DB_MEMBER)
             if include_sources:
                 for library in libraries:
                     lib_id = str(library["id"])
@@ -149,7 +157,7 @@ def export_bundle(cfg: Config, bundle: Path, *, include_sources: bool = False) -
                         result.missing_sources.append((lib_id, str(source)))
                         continue
                     member = f"{SOURCES_MEMBER}/{_safe_name(lib_id)}"
-                    files, total = _pack_sources(tar, source, member)
+                    files, total = _pack_sources(tar, source, member, result)
                     sources.append(
                         {
                             "library": lib_id,
@@ -171,10 +179,11 @@ def export_bundle(cfg: Config, bundle: Path, *, include_sources: bool = False) -
                 "libraries": libraries,
                 "sources": sources,
             }
-            _write_manifest(tar, manifest)
+            if tar is not None:
+                _write_manifest(tar, manifest)
     result.libraries = len(libraries)
     result.db_bytes = db_bytes
-    result.bundle_bytes = bundle.stat().st_size
+    result.bundle_bytes = 0 if dry_run else bundle.stat().st_size
     return result
 
 

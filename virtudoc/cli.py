@@ -839,6 +839,9 @@ def _note_toml(note: dict, dumps) -> str:
 def cmd_export(args: argparse.Namespace, cfg: Config) -> int:
     import json
 
+    if args.dry_run and not args.with_index:
+        print("error: --dry-run requires --with-index BUNDLE", file=sys.stderr)
+        return 1
     if args.include_sources and not args.with_index:
         print("error: --include-sources requires --with-index BUNDLE", file=sys.stderr)
         return 1
@@ -846,10 +849,24 @@ def cmd_export(args: argparse.Namespace, cfg: Config) -> int:
         from .bundle import LARGE_SOURCES_BYTES, BundleError, export_bundle
 
         try:
-            result = export_bundle(cfg, Path(args.with_index), include_sources=args.include_sources)
+            result = export_bundle(
+                cfg,
+                Path(args.with_index),
+                include_sources=args.include_sources,
+                dry_run=args.dry_run,
+            )
         except (BundleError, OSError, sqlite3.Error) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
+        if args.dry_run:
+            print(f"preview: {result.path} (no archive written)")
+            print("index.db")
+            for member in result.preview:
+                print(member)
+            print("bundle.json")
+            for lib_id, source in result.missing_sources:
+                print(f"warning: {lib_id}: source unavailable: {source}", file=sys.stderr)
+            return 0
         print(f"exported index bundle to {result.path}")
         print(
             f"libraries: {result.libraries}, database: {result.db_bytes} bytes, "
@@ -1307,8 +1324,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--include-sources",
         action="store_true",
-        help="with --with-index, also pack each library's source directory",
+        help="with --with-index, also pack eligible documentation files",
     )
+    p.add_argument("--dry-run", action="store_true", help="preview index bundle members")
     p.set_defaults(func=cmd_export)
 
     p = sub.add_parser("import", help="register and index libraries from a TOML setup file")
