@@ -291,22 +291,22 @@ Fragments mode returns:
   index built before commit tracking.
 - `documentation_version` is the release whose fragments are returned; `null`
   means the fragments come from an unversioned working branch.
-- `grounding` verifies the query identifiers against the source of the release
-  resolved from the project's manifest or virtualenv. `grounding.status` is:
-  - `verified` — the symbols are in the installed source; use them freely;
-  - `code_contradicts` — identifiers in `grounding.absent` exist in the
-    documentation but not in the installed source. Never use them from
-    memory; tell the user instead. `grounding.source_locations` maps each
-    confirmed identifier to its file and line;
-  - `not_installed` — the dependency is not installed on this machine: fall
-    back to `documentation_version` only and say the installed release could
-    not be checked;
-  - `skipped` — the query had no checkable identifiers.
+- `grounding` checks query identifiers against available dependency source.
+  `example_grounding` separately checks candidate calls extracted from fenced
+  examples. Both use the following statuses.
 
-  `grounding.origin` names the source that was searched (`virtualenv`,
-  `module_cache`, `vendor` or `node_modules`); `grounding.confirmed` lists the
-  identifiers found there. Respect coverage and grounding; never fill gaps
-  from memory.
+  | Status | What the agent can conclude |
+  | --- | --- |
+  | `verified` | Matching declarations were found. Check the export path and call signature before use. |
+  | `code_contradicts` | The scanner did not find declarations for names in `absent`. Tell the user and avoid recommending those calls. |
+  | `unknown` | Evidence is incomplete. Check `unknown` for names that could not be resolved. |
+  | `not_installed` | VirtuDoc could not locate supported source files. State that you used documentation alone. |
+  | `skipped` | There were no checkable identifiers. |
+
+  `origin` identifies the source (`virtualenv`, `module_cache`, `vendor` or
+  `node_modules`). `source_locations` maps confirmed names to file and line.
+  Python uses AST inspection. Go and JavaScript-family files use declaration
+  patterns. Dynamic exports, aliases and generated APIs can escape these checks.
 - When docs and project versions diverge (see
   [Version drift](versions.md)), the output starts with a
   `version_mismatch` block naming both versions and the manifest. Without

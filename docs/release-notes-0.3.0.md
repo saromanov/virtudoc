@@ -1,9 +1,15 @@
 # Release 0.3.0
 
-This release makes documentation answers verifiable. Every `get-library-docs`
-response now states what the installed dependency actually contains, how fresh
-the index is, and where each fragment comes from — so the agent can stop
-trusting prose and start checking facts.
+> **Version scope.** The original `v0.3.0` tag predates the offline
+> installer, filtered source exports, linked-source relocation, declaration
+> checks and Codex integration on `main`. On that tag, `--include-sources`
+> can include hidden and ignored files and omit linked sources. Avoid
+> sharing source bundles built with that tag. Use a reviewed build containing
+> the fixes and follow the [transfer guide](cli.md#preview-an-offline-bundle).
+
+VirtuDoc reports the source of each fragment, index freshness and available
+evidence from installed dependencies. The notes below describe the original
+tag. See the [current MCP guide](mcp.md) for updated status semantics.
 
 ## Grounding: answers checked against the installed source
 
@@ -29,7 +35,7 @@ Statuses and required agent behavior:
 
 | status | meaning | behavior |
 | --- | --- | --- |
-| `verified` | every query identifier is present in the installed source | use freely |
+| `verified` | the original scanner matched text in the source | check the declaration and signature, since comments can also match |
 | `code_contradicts` | identifiers in `grounding.absent` exist in the docs but not in the installed release | never use them from memory; tell the user; check `source_locations` for confirmed alternatives |
 | `not_installed` | the dependency is not installed on this machine | fall back to `documentation_version` only, say the installed release could not be checked |
 | `skipped` | the query has no checkable identifiers | — |
@@ -142,7 +148,7 @@ virtudoc import --from-bundle bundle.tar.gz             # on machine B
 - The bundle is a tar.gz with a `bundle.json` manifest (schema
   `virtudoc-bundle`, created_at, library summary, database sha256) and the
   index database taken via the SQLite backup API (no live WAL copy).
-- `--include-sources` also packs every library's source directory and prints
+- `--include-sources` packs each primary directory on the original tag and prints
   the packed total; the unpacked copy becomes the canonical source on the
   target machine (`--sources-root` to choose where).
 - Import verifies the checksum and `PRAGMA integrity_check` before anything is
