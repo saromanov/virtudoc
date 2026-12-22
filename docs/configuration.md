@@ -22,6 +22,18 @@ overlap_tokens = 60                # overlap between adjacent chunks
 [index]
 auto_refresh = true                # reindex a library when the source is newer
 
+[docs]
+max_bytes = 5242880                # largest document accepted by `virtudoc doc put` (5 MiB)
+
+[writes]
+enabled = false                    # register the MCP `upsert-library-doc` write tool
+max_bytes = 262144                 # largest document accepted through MCP (256 KiB)
+libraries = ""                     # comma-separated library ids or names allowed for writes
+
+[compact]
+passage_tokens = 160               # preferred size of one compact passage
+max_candidates = 50                # ranked candidates scanned for compact passages
+
 [search]
 default_tokens = 5000              # output budget for search/get-library-docs
 max_results = 20                   # max fragments per response
@@ -67,6 +79,26 @@ during a pass is caught because the snapshot predates it, and a size change
 with an unchanged mtime is caught as well; a same-size edit that keeps the
 mtime is the documented limit. Set it to `false` on huge documentation
 trees or when another indexing process shares the data directory.
+
+## SQL-backed documents and writes
+
+`docs.max_bytes` limits a single document uploaded with `virtudoc doc put`
+(default 5 MiB). See [SQL-backed documents](sql-storage.md).
+
+`writes.enabled` is `false` by default: the MCP server registers only
+`find-library` and `get-library-docs`. Setting it to `true` registers
+`upsert-library-doc`, which accepts sqlite-backed libraries only and limits
+a document to `writes.max_bytes` (default 256 KiB). `writes.libraries` is an
+optional allowlist of library ids or names: empty allows every sqlite-backed
+library; a comma-separated string or a TOML list restricts writes to the
+listed entries. See [MCP tools](mcp.md#upsert-library-doc-write-tool).
+
+## Compact search settings
+
+`compact.passage_tokens` sets the preferred size of one ranked passage in
+[compact mode](search.md#compact-search); a passage is trimmed when it does
+not fit the response budget. `compact.max_candidates` bounds how many ranked
+chunks are scanned for passages.
 
 ## Environment variables
 

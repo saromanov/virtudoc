@@ -5,7 +5,7 @@ import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 # Bumped when the shape of `library_symbols` changes, so an existing database
 # is re-tokenized once after an upgrade.
@@ -121,7 +121,10 @@ def _schema_ready(conn: sqlite3.Connection) -> bool:
     if "case_sensitive" not in note_symbol_columns:
         return False
     library_columns = {row[1] for row in conn.execute("PRAGMA table_info(libraries)")}
-    if not {"channel", "source_fingerprint"} <= library_columns:
+    if not {"channel", "source_fingerprint", "source_type"} <= library_columns:
+        return False
+    document_columns = {row[1] for row in conn.execute("PRAGMA table_info(documents)")}
+    if not {"revision", "source_text", "source_type", "uid"} <= document_columns:
         return False
     chunk_columns = {row[1] for row in conn.execute("PRAGMA table_info(chunks)")}
     if not {"lang", "start_line", "end_line"} <= chunk_columns:
@@ -169,7 +172,8 @@ def init_schema(conn: sqlite3.Connection) -> None:
             channel TEXT NOT NULL DEFAULT 'release',
             added_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
-            source_fingerprint TEXT
+            source_fingerprint TEXT,
+            source_type TEXT NOT NULL DEFAULT 'files'
         );
 
         CREATE TABLE IF NOT EXISTS library_sources (
@@ -187,6 +191,10 @@ def init_schema(conn: sqlite3.Connection) -> None:
             title TEXT,
             content_hash TEXT NOT NULL,
             indexed_at TEXT NOT NULL,
+            revision INTEGER NOT NULL DEFAULT 1,
+            source_text TEXT,
+            source_type TEXT NOT NULL DEFAULT 'files',
+            uid TEXT NOT NULL DEFAULT '',
             UNIQUE (library_id, rel_path)
         );
 
@@ -300,6 +308,18 @@ def init_schema(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE libraries ADD COLUMN channel TEXT NOT NULL DEFAULT 'release'")
     if library_columns and "source_fingerprint" not in library_columns:
         conn.execute("ALTER TABLE libraries ADD COLUMN source_fingerprint TEXT")
+    if library_columns and "source_type" not in library_columns:
+        conn.execute("ALTER TABLE libraries ADD COLUMN source_type TEXT NOT NULL DEFAULT 'files'")
+    document_columns = {row[1] for row in conn.execute("PRAGMA table_info(documents)")}
+    if document_columns and "revision" not in document_columns:
+        conn.execute("ALTER TABLE documents ADD COLUMN revision INTEGER NOT NULL DEFAULT 1")
+    if document_columns and "source_text" not in document_columns:
+        conn.execute("ALTER TABLE documents ADD COLUMN source_text TEXT")
+    if document_columns and "source_type" not in document_columns:
+        conn.execute("ALTER TABLE documents ADD COLUMN source_type TEXT NOT NULL DEFAULT 'files'")
+    if document_columns and "uid" not in document_columns:
+        conn.execute("ALTER TABLE documents ADD COLUMN uid TEXT NOT NULL DEFAULT ''")
+        conn.execute("UPDATE documents SET uid = lower(hex(randomblob(16))) WHERE uid = ''")
     columns = {row[1] for row in conn.execute("PRAGMA table_info(chunks)")}
     if columns and "lang" not in columns:
         conn.execute("ALTER TABLE chunks ADD COLUMN lang TEXT NOT NULL DEFAULT ''")

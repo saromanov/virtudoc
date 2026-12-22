@@ -98,6 +98,26 @@ virtudoc add / update                     Claude Code / Cursor (stdio)
    chunk boundary with a 10% margin. Fragments contained in another
    fragment of the same page are dropped.
 
+### SQL-backed write path
+
+`virtudoc doc put` and the optional MCP `upsert-library-doc` call
+`sql_docs.upsert_document`: validate the logical Markdown path, check
+`expected_revision`, compare the SHA-256 content hash, parse and chunk the
+Markdown, and replace the document's chunks in one transaction. Original text
+stays in `documents.source_text` with a stable `uid` and monotonic `revision`.
+Filesystem freshness checks skip `source_type = 'sqlite'`; `reindex` rebuilds
+chunks from the stored Markdown. A files-backed library with the same name and
+version is rejected, never overwritten.
+
+### Compact search path
+
+`search/compact.py` turns ranked candidates into non-overlapping passages
+(sentences or intact code) with a `ref` scoped to library id, document uid,
+revision, chunk id and chunk text hash. The budget applies to the complete
+serialized payload; trimming and `continuation` keep results within budget.
+`read_reference` resolves a `ref` back to the full chunk and returns
+`stale_reference` after edits, deletes, recycled ids or a different library.
+
 ### Serving path: `get-library-docs`
 
 ```
@@ -132,8 +152,8 @@ the matching id when one exists.
 
 | Table | Purpose | Key fields |
 |---|---|---|
-| `libraries` | Library registry | `id` (`local/<name>` or `local/<name>@<version>`), `source_path`, `version`, `channel`, `updated_at` |
-| `documents` | Indexed files | `library_id`, `rel_path`, `content_hash`, `indexed_at` |
+| `libraries` | Library registry | `id` (`local/<name>` or `local/<name>@<version>`), `source_path`, `version`, `channel`, `updated_at`, `source_type` (`files` or `sqlite`) |
+| `documents` | Indexed files and stored Markdown | `library_id`, `rel_path`, `content_hash`, `indexed_at`, `revision`, `source_text`, `source_type`, `uid` |
 | `chunks` | Unit of retrieval | `heading_path`, `ord`, `text`, `token_est`, `code_ratio`, `lang` |
 | `chunks_fts` | Virtual FTS5 table | `text` (external content of `chunks`), linked by `rowid` |
 | `notes` | Project notes (KF-03, M3) | `library_id`, `library_name`, `origin_library_id`, `version`, `text`, `created_at`, `source_rev`, `pinned`, `reviewed_at`, `anchor_kind` |
@@ -173,6 +193,9 @@ annotated code block in the chunk and feeds the `language` boost of
 | `db.path` | `~/.virtudoc/index.db` | Database location |
 | `fetch.branch` | unset | Git branch for `fetch` (unset = repo default) |
 | `chunk.target_tokens` / `max_tokens` / `overlap_tokens` | 600 / 1200 / 60 | Chunker budgets |
+| `docs.max_bytes` | 5 MiB | Largest document accepted by `virtudoc doc put` |
+| `writes.enabled` / `max_bytes` / `libraries` | false / 256 KiB / empty | MCP write tool: enable, size limit, optional id/name allowlist |
+| `compact.passage_tokens` / `max_candidates` | 160 / 50 | Compact passage size preference and candidate limit |
 | `search.default_tokens` / `max_results` | 5000 / 20 | Output budget and limit |
 | `notes.max_tokens` | 800 | Notes block budget (M3) |
 | `notes.max_note_tokens` | 300 | Reject longer note text at `note add`/`edit` |

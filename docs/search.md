@@ -81,6 +81,101 @@ to a fixed range, and may change between versions. Two chunks with the
 same text and the same query get the same score regardless of the order
 in which the database returns them.
 
+## Compact search
+
+Compact mode returns ranked, non-overlapping excerpts instead of full
+fragments. It is opt-in: fragments mode remains the default.
+
+From the CLI:
+
+```sh
+virtudoc search --compact --name mylib --tokens 250 "retry timeout"
+virtudoc search --mode compact --name mylib --tokens 250 "retry timeout"
+virtudoc search --compact --ref <ref> --tokens 2000
+```
+
+The compact search prints one compact JSON object on stdout. A query requires
+`--name`; `--continuation <token>` fetches the next page. `--ref <ref>` reads
+the full chunk behind a reference without a query; `--name` is optional there
+and rejects a reference from another library.
+
+### Response shape
+
+Keys appear in this order:
+
+1. `library_id`
+2. `documentation_version`
+3. `mode`: `"compact"`
+4. `query`
+5. `coverage`
+6. optional `missing_identifiers` (query identifiers absent from the docs)
+7. optional `notes` and `notes_warning`
+8. optional `message` (for example when no passage matched)
+9. `passages`: list of `{path, heading, revision, ref, text}`
+10. optional `truncated: true` when a passage was trimmed or more passages remain
+11. optional `continuation` token for the next page
+12. `estimated_tokens`
+
+When the project version differs from the indexed release, `version_mismatch`
+appears first, as in fragments mode. Compact responses omit `grounding`,
+`example_grounding` and `sections`.
+
+### Passages and references
+
+Passages are ranked non-overlapping excerpts from the search candidates. Each
+excerpt contains complete sentences or an intact fenced code block when it
+fits the `compact.passage_tokens` preference; an oversized excerpt is trimmed
+at a sentence or line boundary with a fence kept closed. Adjacent overlapping
+candidates are deduplicated, and response bodies never include a whole
+document or chunks without a query match.
+
+Each `ref` is scoped to the library id, document uid, document revision, chunk
+id and a hash of the chunk text. Pass
+`--ref <ref>` (CLI) or `ref` with `mode="compact"` (MCP) to read the full chunk
+without repeating the query. The response is
+`{library_id, documentation_version, mode:"compact", ref, passage}` plus
+`estimated_tokens`, with the passage in the same
+`{path, heading, revision, ref, text}` shape. A reference becomes stale after
+the document is edited or deleted, after the library's rows are removed and
+chunk ids are recycled, or when it is read under a different library. Stale
+readings return:
+
+```json
+{
+  "error": "stale_reference",
+  "stale_reference": true,
+  "library_id": "local/mylib",
+  "message": "passage reference is stale: the document changed or was deleted; run a new compact search"
+}
+```
+
+A malformed reference returns `{"error":"invalid_reference","message":"malformed passage reference"}`.
+A malformed continuation token returns
+`{"error":"invalid_continuation","message":"malformed continuation token"}`.
+Recycled chunk ids never resolve to unrelated content because the uid,
+revision and text hash must all match.
+
+### Token budget and continuation
+
+The budget applies to the complete serialized compact payload — passages,
+citations, notes, continuation token and JSON overhead — using the same
+empirical estimator as fragments mode. `estimated_tokens` is that estimate of
+the returned JSON, not a measured tokenizer count. The payload is assembled
+under the requested budget: notes, version warnings and the message are
+dropped first when needed, then a passage is trimmed and marked
+`truncated: true`, and remaining passages move to the next page behind
+`continuation`.
+
+When even the smallest compact response cannot fit, the command returns the
+documented minimal error:
+
+```json
+{"error":"budget_too_small","min_tokens":N,"message":"token budget is too small for a compact response"}
+```
+
+`min_tokens` is the smallest budget that fits a compact response for that
+result.
+
 ## Tips for good queries
 
 - Use **keywords from the library's domain** rather than full sentences:

@@ -90,6 +90,7 @@ def _library_rows(conn: sqlite3.Connection) -> list[dict[str, object]]:
     rows = conn.execute(
         """
         SELECT l.id, l.name, l.version, l.channel, l.source_path, l.description,
+               l.source_type,
                (SELECT COUNT(*) FROM documents d WHERE d.library_id = l.id) AS doc_count,
                (SELECT COUNT(*) FROM chunks c WHERE c.library_id = l.id) AS chunk_count
         FROM libraries l ORDER BY l.id
@@ -137,8 +138,7 @@ def export_bundle(
     with tempfile.TemporaryDirectory(prefix="virtudoc-bundle-") as tmp:
         snapshot = Path(tmp) / DB_MEMBER
         _snapshot_db(db_path, snapshot)
-        conn = sqlite3.connect(str(snapshot))
-        conn.row_factory = sqlite3.Row
+        conn = open_db(snapshot)
         try:
             libraries = _library_rows(conn)
             linked = conn.execute(
@@ -156,6 +156,8 @@ def export_bundle(
                 tar.add(str(snapshot), arcname=DB_MEMBER)
             if include_sources:
                 for number, library in enumerate([*libraries, *map(dict, linked)]):
+                    if library.get("source_type") == "sqlite":
+                        continue
                     lib_id = str(library["id"])
                     source = Path(str(library["source_path"]))
                     if not source.is_dir():
@@ -370,7 +372,7 @@ def _install_sources(
 def _missing_sources(conn: sqlite3.Connection) -> list[tuple[str, str]]:
     missing = []
     for row in conn.execute(
-        "SELECT id, source_path FROM libraries UNION ALL "
+        "SELECT id, source_path FROM libraries WHERE source_type <> 'sqlite' UNION ALL "
         "SELECT library_id, source_path FROM library_sources ORDER BY id"
     ):
         source = Path(row["source_path"])

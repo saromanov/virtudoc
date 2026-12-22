@@ -30,7 +30,7 @@ def test_schema_created(conn):
         "meta",
     } <= tables
     version = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0]
-    assert version == "6"
+    assert version == "7"
 
 
 _V1_SCHEMA = """
@@ -81,9 +81,9 @@ def test_migrates_v1_db_adds_lang_column(home, tmp_path):
     columns = {row[1] for row in migrated.execute("PRAGMA table_info(chunks)")}
     assert "lang" in columns
     assert {"start_line", "end_line"} <= columns
-    assert migrated.execute("PRAGMA user_version").fetchone()[0] == 6
+    assert migrated.execute("PRAGMA user_version").fetchone()[0] == 7
     version = migrated.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0]
-    assert version == "6"
+    assert version == "7"
     migrated.close()
 
     fresh = open_db(path)
@@ -420,7 +420,7 @@ def test_init_schema_does_not_write_when_schema_is_current(tmp_path):
     connection.execute("PRAGMA query_only=ON")
     init_schema(connection)  # must not attempt any write
     row = connection.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
-    assert row[0] == "6"
+    assert row[0] == "7"
 
 
 def test_init_schema_recreates_a_missing_table(tmp_path):

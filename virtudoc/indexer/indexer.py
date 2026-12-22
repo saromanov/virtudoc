@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import sqlite3
+import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -289,9 +290,13 @@ def _family_rows(conn: sqlite3.Connection, name: str) -> list[sqlite3.Row]:
 
 def _library_sources(conn: sqlite3.Connection, lib_id: str) -> list[tuple[Path, int]]:
     """Primary source first, then secondary sources ordered by authority rank."""
-    row = conn.execute("SELECT source_path FROM libraries WHERE id = ?", (lib_id,)).fetchone()
+    row = conn.execute(
+        "SELECT source_path, source_type FROM libraries WHERE id = ?", (lib_id,)
+    ).fetchone()
     if row is None:
         raise LibraryNotFoundError(f"library not found: {lib_id}")
+    if row["source_type"] == "sqlite":
+        return []
     sources = [(Path(row["source_path"]), 1)]
     for extra in conn.execute(
         "SELECT source_path, rank FROM library_sources WHERE library_id = ?"
@@ -405,7 +410,8 @@ def _write_library(
         conn.execute(
             """
             UPDATE libraries
-            SET source_path = ?, description = ?, version = ?, channel = ?, updated_at = ?
+            SET source_path = ?, description = ?, version = ?, channel = ?, updated_at = ?,
+                source_type = 'files'
             WHERE id = ?
             """,
             (str(source), description, version, channel, now, lib_id),
@@ -414,8 +420,9 @@ def _write_library(
         conn.execute(
             """
             INSERT INTO libraries
-                (id, name, source_path, description, version, channel, added_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                (id, name, source_path, description, version, channel, added_at, updated_at,
+                 source_type)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'files')
             """,
             (lib_id, name, str(source), description, version, channel, now, now),
         )
@@ -508,7 +515,8 @@ def get_library(conn: sqlite3.Connection, name: str) -> sqlite3.Row:
 def list_libraries(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return conn.execute(
         """
-        SELECT l.id, l.name, l.source_path, l.description, l.version, l.channel, l.updated_at,
+        SELECT l.id, l.name, l.source_path, l.description, l.version, l.channel,
+               l.source_type, l.updated_at,
                (SELECT COUNT(*) FROM documents d WHERE d.library_id = l.id) AS doc_count,
                (SELECT COUNT(*) FROM chunks c WHERE c.library_id = l.id) AS chunk_count,
                (SELECT COUNT(*) FROM library_sources ls
@@ -585,14 +593,16 @@ def _index_source(
         now = utc_now()
         cur = conn.execute(
             """
-            INSERT INTO documents (library_id, rel_path, title, content_hash, indexed_at)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO documents
+                (library_id, rel_path, title, content_hash, indexed_at, uid, source_type)
+            VALUES (?, ?, ?, ?, ?, ?, 'files')
             ON CONFLICT (library_id, rel_path)
             DO UPDATE SET title = excluded.title, content_hash = excluded.content_hash,
-                          indexed_at = excluded.indexed_at
+                          indexed_at = excluded.indexed_at,
+                          revision = documents.revision + 1, source_type = 'files'
             RETURNING id
             """,
-            (lib_id, key, parsed.title, digest, now),
+            (lib_id, key, parsed.title, digest, now, uuid.uuid4().hex),
         )
         document_id = int(cur.fetchone()[0])
         for chunk in chunks:
@@ -634,6 +644,15 @@ def _index_library(
     chunker: Chunker,
 ) -> IndexStats:
     stats = IndexStats()
+    owner = conn.execute("SELECT source_type FROM libraries WHERE id = ?", (lib_id,)).fetchone()
+    if owner is None:
+        raise LibraryNotFoundError(f"library not found: {lib_id}")
+    if owner["source_type"] == "sqlite":
+        from .. import sql_docs
+
+        stats = sql_docs.reindex_sql_library(conn, lib_id, chunker)
+        _store_index_failures(conn, lib_id, set(stats.skipped_files))
+        return stats
     sources = _library_sources(conn, lib_id)
     secondaries = [source for source, rank in sources if rank != 1]
     seen: set[str] = set()
@@ -807,12 +826,13 @@ def reindex_library(
     chunker: Chunker,
 ) -> IndexStats:
     """Full rebuild: re-chunk every document, applying current chunk.* settings."""
-    row = conn.execute("SELECT id FROM libraries WHERE id = ?", (lib_id,)).fetchone()
+    row = conn.execute("SELECT id, source_type FROM libraries WHERE id = ?", (lib_id,)).fetchone()
     if row is None:
         raise LibraryNotFoundError(f"library not found: {lib_id}")
     _begin_index(conn)
     try:
-        _clear_library_index(conn, lib_id)
+        if row["source_type"] != "sqlite":
+            _clear_library_index(conn, lib_id)
         stats = _index_library(conn, lib_id, chunker)
         conn.commit()
     except Exception:
@@ -885,8 +905,12 @@ def refresh_if_stale(
     fresh or the lock is held by another process — a serving server must not
     fail on this.
     """
-    row = conn.execute("SELECT source_path FROM libraries WHERE id = ?", (lib_id,)).fetchone()
+    row = conn.execute(
+        "SELECT source_path, source_type FROM libraries WHERE id = ?", (lib_id,)
+    ).fetchone()
     if row is None:
+        return None
+    if row["source_type"] == "sqlite":
         return None
     if not Path(row["source_path"]).is_dir():
         return None
@@ -906,8 +930,12 @@ def source_changed_since_index(conn: sqlite3.Connection, lib_id: str) -> bool:
     without git falls back to the same walk comparison as
     :func:`refresh_if_stale`.
     """
-    row = conn.execute("SELECT source_path FROM libraries WHERE id = ?", (lib_id,)).fetchone()
+    row = conn.execute(
+        "SELECT source_path, source_type FROM libraries WHERE id = ?", (lib_id,)
+    ).fetchone()
     if row is None:
+        return False
+    if row["source_type"] == "sqlite":
         return False
     if not Path(row["source_path"]).is_dir():
         return True

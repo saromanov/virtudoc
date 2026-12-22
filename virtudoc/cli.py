@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import sqlite3
@@ -29,6 +30,7 @@ from .indexer.indexer import (
     remove_library_source,
     update_all,
 )
+from .indexer.parsers import ParseError, parse_markdown
 from .indexer.walker import IGNORE_FILE
 from .logging_setup import setup_logging
 from .notes import (
@@ -50,7 +52,20 @@ from .notes import (
     set_pinned,
 )
 from .onboarding import format_report, link_matches, scan_project
+from .search.compact import build_compact_search, read_reference
 from .search.engine import library_outline, search, secondary_source_count
+from .sql_docs import (
+    SQL_SOURCE_TYPE,
+    DocumentPathError,
+    DocumentRevisionError,
+    DocumentTooLargeError,
+    LibrarySourceTypeError,
+    delete_document,
+    ensure_sql_library,
+    set_document_revision,
+    upsert_document,
+    validate_document_path,
+)
 from .tokens import estimate_tokens
 from .versions import (
     MANIFEST_CANDIDATES,
@@ -270,6 +285,17 @@ def cmd_remove(args: argparse.Namespace, cfg: Config) -> int:
 
 
 def cmd_search(args: argparse.Namespace, cfg: Config) -> int:
+    if getattr(args, "outline", False) and getattr(args, "compact", False):
+        print("error: --outline and --compact cannot be combined", file=sys.stderr)
+        return 1
+    mode = getattr(args, "mode", None)
+    if mode is None:
+        if getattr(args, "compact", False):
+            mode = "compact"
+        elif getattr(args, "outline", False):
+            mode = "outline"
+        else:
+            mode = "fragments"
     with _open(cfg) as conn:
         library_id = None
         if args.name:
@@ -278,7 +304,37 @@ def cmd_search(args: argparse.Namespace, cfg: Config) -> int:
             except LibraryNotFoundError as exc:
                 print(f"error: {exc}", file=sys.stderr)
                 return 1
-        if args.outline:
+        if mode == "compact":
+            budget = (
+                args.tokens if args.tokens is not None else cfg.get_int("search.default_tokens")
+            )
+            if budget <= 0:
+                print("error: token budget must be a positive number", file=sys.stderr)
+                return 1
+            if getattr(args, "ref", None) is not None:
+                payload = read_reference(
+                    conn, args.ref, library_id=library_id, budget=budget, config=cfg
+                )
+                print(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+                return 0
+            if not library_id:
+                print("error: compact search requires --name", file=sys.stderr)
+                return 1
+            if not args.query:
+                print("error: query is required", file=sys.stderr)
+                return 1
+            payload = build_compact_search(
+                conn,
+                config=cfg,
+                library_id=library_id,
+                query=args.query,
+                budget=budget,
+                section=args.section,
+                continuation=getattr(args, "continuation", None),
+            )
+            print(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+            return 0
+        if mode == "outline":
             if not library_id:
                 print("error: --outline requires --name", file=sys.stderr)
                 return 1
@@ -291,6 +347,9 @@ def cmd_search(args: argparse.Namespace, cfg: Config) -> int:
             if other:
                 print(f"other sources: {other} (outline covers the primary source)")
             return 0
+        if not args.query:
+            print("error: query is required", file=sys.stderr)
+            return 1
         budget = args.tokens if args.tokens is not None else cfg.get_int("search.default_tokens")
         if budget <= 0:
             print("error: token budget must be a positive number", file=sys.stderr)
@@ -723,6 +782,64 @@ def cmd_unlink_source(args: argparse.Namespace, cfg: Config) -> int:
     return 0
 
 
+def _doc_error(exc: Exception) -> int:
+    print(f"error: {exc}", file=sys.stderr)
+    return 1
+
+
+def cmd_doc_put(args: argparse.Namespace, cfg: Config) -> int:
+    markdown = sys.stdin.read()
+    try:
+        with _open(cfg) as conn:
+            result = upsert_document(
+                conn,
+                chunker=_chunker_from_config(cfg),
+                path=args.path,
+                markdown=markdown,
+                name=args.name,
+                version=args.version,
+                expected_revision=args.expected_revision,
+                max_bytes=cfg.get_int("docs.max_bytes"),
+                channel=args.channel,
+            )
+    except (
+        DocumentRevisionError,
+        DocumentTooLargeError,
+        LibrarySourceTypeError,
+        DocumentPathError,
+        LibraryNotFoundError,
+        ValueError,
+        IndexLockError,
+    ) as exc:
+        return _doc_error(exc)
+    print(json.dumps(result.to_dict(), ensure_ascii=False))
+    return 0
+
+
+def cmd_doc_delete(args: argparse.Namespace, cfg: Config) -> int:
+    try:
+        with _open(cfg) as conn:
+            result = delete_document(
+                conn,
+                name=args.name,
+                version=args.version,
+                path=args.path,
+                expected_revision=args.expected_revision,
+                channel=args.channel,
+            )
+    except (
+        DocumentRevisionError,
+        LibrarySourceTypeError,
+        DocumentPathError,
+        LibraryNotFoundError,
+        ValueError,
+        IndexLockError,
+    ) as exc:
+        return _doc_error(exc)
+    print(json.dumps(result.to_dict(), ensure_ascii=False))
+    return 0
+
+
 def _server_command() -> tuple[str, list[str]]:
     """Executable and base arguments an MCP client needs to start the server.
 
@@ -855,6 +972,23 @@ def _note_toml(note: dict, dumps) -> str:
     return "{ " + ", ".join(parts) + " }"
 
 
+def _export_sql_documents(conn: sqlite3.Connection) -> dict[str, list[dict[str, object]]]:
+    docs_by_lib: dict[str, list[dict[str, object]]] = {}
+    for row in conn.execute(
+        "SELECT library_id, rel_path, source_text, revision FROM documents "
+        "WHERE source_type = ? ORDER BY library_id, rel_path",
+        (SQL_SOURCE_TYPE,),
+    ):
+        docs_by_lib.setdefault(row["library_id"], []).append(
+            {
+                "path": row["rel_path"],
+                "markdown": row["source_text"] or "",
+                "revision": int(row["revision"]),
+            }
+        )
+    return docs_by_lib
+
+
 def cmd_export(args: argparse.Namespace, cfg: Config) -> int:
     import json
 
@@ -912,6 +1046,7 @@ def cmd_export(args: argparse.Namespace, cfg: Config) -> int:
     with _open(cfg) as conn:
         rows = list_libraries(conn)
         notes_by_name = _export_notes(conn)
+        sql_docs = _export_sql_documents(conn)
     lines = [
         "# VirtuDoc libraries — restore with: virtudoc import",
         "# Paths are absolute; adjust after moving between machines if needed.",
@@ -922,13 +1057,31 @@ def cmd_export(args: argparse.Namespace, cfg: Config) -> int:
     for row in rows:
         lines.append("[[libraries]]")
         lines.append(f"name = {json.dumps(row['name'], ensure_ascii=False)}")
-        lines.append(f"path = {json.dumps(row['source_path'], ensure_ascii=False)}")
+        is_sqlite = row["source_type"] == SQL_SOURCE_TYPE
+        if is_sqlite:
+            lines.append(f"source_type = {json.dumps(SQL_SOURCE_TYPE, ensure_ascii=False)}")
+        else:
+            lines.append(f"path = {json.dumps(row['source_path'], ensure_ascii=False)}")
         if row["version"]:
             lines.append(f"version = {json.dumps(row['version'], ensure_ascii=False)}")
         if row["channel"] != "release":
             lines.append(f"channel = {json.dumps(row['channel'], ensure_ascii=False)}")
         if row["description"]:
             lines.append(f"description = {json.dumps(row['description'], ensure_ascii=False)}")
+        if is_sqlite:
+            documents = sql_docs.get(row["id"]) or []
+            if not documents:
+                lines.append("documents = []")
+            else:
+                lines.append("documents = [")
+                for doc in documents:
+                    parts = [
+                        f"path = {json.dumps(doc['path'], ensure_ascii=False)}",
+                        f"markdown = {json.dumps(doc['markdown'], ensure_ascii=False)}",
+                        f"revision = {int(doc['revision'])}",
+                    ]
+                    lines.append("    { " + ", ".join(parts) + " },")
+                lines.append("]")
         notes = notes_by_name.get(row["name"]) or []
         if notes:
             lines.append("notes = [")
@@ -1053,6 +1206,124 @@ def cmd_import(args: argparse.Namespace, cfg: Config) -> int:
                 continue
             name = str(lib.get("name", ""))
             source = lib.get("path")
+            source_type = lib.get("source_type")
+            documents = lib.get("documents")
+            is_sqlite = source_type == SQL_SOURCE_TYPE or (
+                not source and isinstance(documents, list)
+            )
+            if is_sqlite:
+                if not name or not isinstance(documents, list):
+                    print(
+                        f"error: entry without name/documents: {lib!r}",
+                        file=sys.stderr,
+                    )
+                    failed += 1
+                    continue
+                prepared: list[dict] = []
+                malformed = False
+                max_bytes = cfg.get_int("docs.max_bytes")
+                for doc in documents:
+                    if (
+                        not isinstance(doc, dict)
+                        or not isinstance(doc.get("path"), str)
+                        or not isinstance(doc.get("markdown"), str)
+                    ):
+                        print(f"error: {name}: malformed document: {doc!r}", file=sys.stderr)
+                        malformed = True
+                        break
+                    try:
+                        normalized = validate_document_path(doc["path"])
+                        markdown = doc["markdown"]
+                        if len(markdown.encode("utf-8")) > max_bytes:
+                            raise DocumentTooLargeError(
+                                f"document '{normalized}' exceeds the limit of {max_bytes} bytes"
+                            )
+                        parsed = parse_markdown(markdown)
+                        chunker.chunk(parsed)
+                    except (
+                        DocumentPathError,
+                        DocumentTooLargeError,
+                        ParseError,
+                        ValueError,
+                        UnicodeError,
+                    ) as exc:
+                        print(f"error: {name}: {exc}", file=sys.stderr)
+                        malformed = True
+                        break
+                    prepared.append(
+                        {
+                            "path": normalized,
+                            "markdown": markdown,
+                            "revision": doc.get("revision"),
+                        }
+                    )
+                if malformed:
+                    failed += 1
+                    continue
+                version = str(lib["version"]) if lib.get("version") else None
+                channel = str(lib.get("channel") or "release")
+                normalized_version = version.strip() if version and version.strip() else None
+                existed_before = any(
+                    (row["version"] or None) == normalized_version
+                    and row["channel"] == channel
+                    and row["source_type"] == SQL_SOURCE_TYPE
+                    for row in conn.execute(
+                        "SELECT version, channel, source_type FROM libraries WHERE name = ?",
+                        (name,),
+                    ).fetchall()
+                )
+                lib_id = None
+                lib_created = False
+                try:
+                    lib_id = ensure_sql_library(conn, name, version=version, channel=channel)
+                    conn.commit()
+                    lib_created = not existed_before
+                    counts = {"created": 0, "updated": 0, "unchanged": 0}
+                    for doc in prepared:
+                        res = upsert_document(
+                            conn,
+                            chunker=chunker,
+                            path=doc["path"],
+                            markdown=doc["markdown"],
+                            library_id=lib_id,
+                        )
+                        counts[res.status] = counts.get(res.status, 0) + 1
+                    for doc in prepared:
+                        exported_revision = doc.get("revision")
+                        if not isinstance(exported_revision, int):
+                            continue
+                        row = conn.execute(
+                            "SELECT id, revision FROM documents "
+                            "WHERE library_id = ? AND rel_path = ?",
+                            (lib_id, doc["path"]),
+                        ).fetchone()
+                        if row is not None and exported_revision > int(row["revision"]):
+                            set_document_revision(conn, int(row["id"]), exported_revision)
+                    conn.commit()
+                except Exception as exc:
+                    conn.rollback()
+                    if lib_created and lib_id is not None:
+                        try:
+                            delete_library(conn, lib_id)
+                        except (LibraryNotFoundError, sqlite3.Error):
+                            pass
+                    print(f"error: {name}: {exc}", file=sys.stderr)
+                    failed += 1
+                    continue
+                imported += 1
+                print(
+                    f"{lib_id}: imported {len(prepared)} document(s) "
+                    f"({counts['created']} created, {counts['updated']} updated, "
+                    f"{counts['unchanged']} unchanged)"
+                )
+                entries = lib.get("notes") or []
+                if not isinstance(entries, list):
+                    print(f"error: {name}: 'notes' must be a list of tables", file=sys.stderr)
+                    continue
+                restored = _restore_notes(conn, lib_id, entries)
+                if restored:
+                    print(f"{lib_id}: restored {restored} note(s)")
+                continue
             if not name or not source:
                 print(f"error: entry without name/path: {lib!r}", file=sys.stderr)
                 failed += 1
@@ -1167,7 +1438,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_remove)
 
     p = sub.add_parser("search", help="search the index")
-    p.add_argument("query", help="search query")
+    p.add_argument("query", nargs="?", default=None, help="search query")
     p.add_argument("--name", help="restrict the search to one library")
     p.add_argument("--tokens", type=int, help="token budget for the output")
     p.add_argument("--page", type=int, default=1, help="page of the ranked results (default: 1)")
@@ -1179,6 +1450,19 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="print the section tree instead of fragments (requires --name)",
     )
+    p.add_argument(
+        "--mode",
+        choices=("fragments", "outline", "compact"),
+        default=None,
+        help="output mode (default: fragments)",
+    )
+    p.add_argument(
+        "--compact",
+        action="store_true",
+        help="print ranked compact passages as JSON (requires --name)",
+    )
+    p.add_argument("--ref", help="read a full passage chunk by compact reference")
+    p.add_argument("--continuation", help="continue a compact passage listing")
     p.set_defaults(func=cmd_search)
 
     p = sub.add_parser("serve", help="start the MCP server")
@@ -1343,6 +1627,25 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--replace", action="store_true", help="replace an existing library")
     p.set_defaults(func=cmd_fetch)
+
+    p = sub.add_parser("doc", help="manage documents stored in the database")
+    doc_sub = p.add_subparsers(dest="doc_command", required=True)
+
+    d = doc_sub.add_parser("put", aliases=["upsert"], help="create or update a Markdown document")
+    d.add_argument("--name", required=True, help="library name")
+    d.add_argument("--version", help="documentation version")
+    d.add_argument("--path", required=True, help="logical document path (.md/.markdown)")
+    d.add_argument("--expected-revision", type=int, help="expected current revision")
+    d.add_argument("--channel", choices=("release", "branch"), default="release")
+    d.set_defaults(func=cmd_doc_put)
+
+    d = doc_sub.add_parser("delete", aliases=["remove"], help="delete a Markdown document")
+    d.add_argument("--name", required=True, help="library name")
+    d.add_argument("--version", help="documentation version")
+    d.add_argument("--path", required=True, help="logical document path (.md/.markdown)")
+    d.add_argument("--expected-revision", type=int, help="expected current revision")
+    d.add_argument("--channel", choices=("release", "branch"), default="release")
+    d.set_defaults(func=cmd_doc_delete)
 
     p = sub.add_parser("export", help="dump the library list to a TOML setup file")
     p.add_argument("path", nargs="?", help="output file (default: ~/.virtudoc/libraries.toml)")

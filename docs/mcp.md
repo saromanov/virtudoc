@@ -190,13 +190,15 @@ register a source with `virtudoc add`.
 ```
 get-library-docs(
   libraryId: string,      // from find-library, e.g. "local/mylib"
-  query: string,          // keyword query
-  tokens: int = 5000,     // output budget, max 20000
+  query?: string,         // keyword query; optional in compact mode with ref
+  tokens: int = 5000,     // output budget, max 20000 (compact minimum 1, others 100)
   language: string,       // preferred code-example language (optional)
-  page: int = 1,          // continuation
-  mode: string = "fragments",   // or "outline"
+  page: int = 1,          // continuation in fragments and outline modes
+  mode: string = "fragments",   // "fragments", "outline" or "compact"
   section: string,        // restrict to a branch, e.g. "API -> Middleware"
-  projectPath: string     // optional; manifest resolution (default: cwd)
+  projectPath: string,    // optional; manifest resolution (default: cwd)
+  ref: string,            // compact mode only: read the full passage behind a ref
+  continuation: string    // compact mode only: fetch the next passage page
 )
 ```
 
@@ -349,6 +351,56 @@ Fragments mode returns:
 Outline mode (`mode: "outline"`) returns the section tree with chunk counts
 and token estimates instead of fragments — the agent can plan what to load
 before spending tokens. `section` works in both modes.
+
+### Compact mode
+
+`mode="compact"` returns ranked non-overlapping passages for a simple question
+in one call instead of paged fragments. Each passage has
+`{path, heading, revision, ref, text}`; the full response shape, ordering and
+trimming rules are in [Compact search](search.md#compact-search). The
+response omits `grounding`, `example_grounding` and `sections`, and the
+`tokens` floor is 1 (fragments and outline modes keep a floor of 100), capped
+at 20000. `query` is required unless `ref` is passed.
+
+The budget covers the complete serialized compact payload — passages, notes,
+warnings, continuation and JSON overhead — using the empirical estimator.
+`estimated_tokens` is an estimate, not a measured tokenizer count. When the
+payload is cut, `truncated: true` marks it and `continuation` carries the
+offset for the next call. When nothing can fit, the tool returns the minimal
+error `{"error":"budget_too_small","min_tokens":N,"message":"token budget is too small for a compact response"}`.
+
+Pass `ref` without `query` to read the full chunk behind a passage from a
+previous compact response. A reference from a document that changed or was
+deleted, or from another library, returns `{"error":"stale_reference","stale_reference":true,...}` —
+run a new compact search. A malformed reference returns `invalid_reference`;
+a malformed continuation returns `invalid_continuation`. For simple questions
+the first compact search is usually enough; use `ref` only when the excerpt
+is not sufficient.
+
+### upsert-library-doc (write tool)
+
+Disabled by default: unless `writes.enabled = true` in the config, the server
+registers only `find-library` and `get-library-docs`. When enabled it adds one
+tool:
+
+```
+upsert-library-doc(
+  libraryId: string,        // existing sqlite-backed library id
+  path: string,             // logical Markdown path, e.g. "guide.md"
+  markdown: string,         // full Markdown document
+  expectedRevision?: int    // current revision from a previous call
+)
+```
+
+The tool writes only to sqlite-backed libraries created by the SQL document
+workflow; file-backed libraries are rejected. When `writes.libraries` is
+non-empty, the library id or name must be in the allowlist. The Markdown body
+is limited by `writes.max_bytes` (default 256 KiB). `expectedRevision` is
+required to update an existing path: pass the current revision; a stale value
+returns a revision conflict. Omit `expectedRevision` only when creating a new
+path. The response returns `id`, `library_id`, `path`, `revision` and `status`
+(`created`, `updated` or `unchanged`) and never the Markdown body. See
+[SQL-backed documents](sql-storage.md).
 
 ## Suggested agent rules
 
