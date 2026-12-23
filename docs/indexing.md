@@ -12,6 +12,15 @@
 A parse error in one file never stops indexing: the file is logged, counted
 in the error summary and the rest is processed.
 
+## Filesystem and SQL-backed sources
+
+Libraries have an explicit source type: `files` is the default for
+directories and fetched repositories, and `sqlite` marks libraries whose
+Markdown is stored in the database through `virtudoc doc put` or the
+`sqlite` write path. SQL-backed libraries are not walked and never trigger
+filesystem auto-refresh; `virtudoc reindex` rebuilds their chunks from the
+stored Markdown. See [SQL-backed documents](sql-storage.md).
+
 ## What is skipped
 
 - Hidden files and directories (names starting with `.`), including `.git`
@@ -81,8 +90,11 @@ back to the document-count and mtime-versus-`updated_at` check.
 
 All data is one file, `~/.virtudoc/index.db`, in WAL mode:
 
-- `libraries` — registered sources;
-- `documents` — indexed files with content hashes;
+- `libraries` — registered sources, with an explicit `source_type`
+  (`files` or `sqlite`);
+- `documents` — indexed files or stored Markdown documents, with content
+  hashes, `source_type`, monotonic `revision`, original `source_text` and a
+  stable `uid`;
 - `chunks` — the unit of retrieval (heading path, ordinal, text, token
   estimate, code ratio);
 - `chunks_fts` — FTS5 full-text index over chunk texts, linked by rowid;
@@ -90,4 +102,9 @@ All data is one file, `~/.virtudoc/index.db`, in WAL mode:
 - `project_links` — connections to consuming projects' manifests;
 - `meta` — schema version.
 
-Deleting `~/.virtudoc` removes everything; nothing is written elsewhere.
+Schema version 7 adds the `source_type`, `revision`, `source_text` and `uid`
+columns; older databases migrate automatically on open, with existing rows
+defaulting to `files`. Deleting `~/.virtudoc` removes everything; nothing is
+written elsewhere. Because SQL-backed documents live only in this database,
+back up `~/.virtudoc/index.db` (or export a bundle) to keep their original
+text.

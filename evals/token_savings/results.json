@@ -1,0 +1,1131 @@
+{
+  "corpus_revision": {
+    "sha256": "903961337a96a32132a2fa8e466d186b37b988b73b8e912e89236b20a8058741",
+    "git_head": "f2de16f02c8bc4d50d15ce6056a0ff04bfe88815"
+  },
+  "tokenizer": "virtudoc-estimate-v1",
+  "tokenizer_fallback": true,
+  "timestamp": "2026-12-22T17:38:03.379662+00:00",
+  "methods": {
+    "grep+files": {
+      "total_tasks": 37,
+      "answerable_tasks": 33,
+      "no_match_tasks": 4,
+      "answered_correct_cited": 33,
+      "no_match_correct": 4,
+      "misses": [],
+      "no_match_misses": [],
+      "median_tokens": 2937,
+      "p95_tokens": 4323,
+      "total_tokens": 88528,
+      "median_tool_calls": 4,
+      "mean_tool_calls": 3.5405405405405403,
+      "recall_at_5": null,
+      "median_latency_ms": 1.421115011908114,
+      "p95_latency_ms": 2.5747980107553303,
+      "tokens_measured": true
+    },
+    "fragments-default": {
+      "total_tasks": 37,
+      "answerable_tasks": 33,
+      "no_match_tasks": 4,
+      "answered_correct_cited": 33,
+      "no_match_correct": 4,
+      "misses": [],
+      "no_match_misses": [],
+      "median_tokens": 2623,
+      "p95_tokens": 4308,
+      "total_tokens": 90250,
+      "median_tool_calls": 2,
+      "mean_tool_calls": 2.081081081081081,
+      "recall_at_5": 1.0,
+      "median_latency_ms": 47.302744002081454,
+      "p95_latency_ms": 76.8699849722907,
+      "tokens_measured": true
+    },
+    "fragments-equal-budget": {
+      "total_tasks": 37,
+      "answerable_tasks": 33,
+      "no_match_tasks": 4,
+      "answered_correct_cited": 30,
+      "no_match_correct": 4,
+      "misses": [
+        "fu-sentinel-v1",
+        "fu-sentinel-v2",
+        "fu-batch-header-v2"
+      ],
+      "no_match_misses": [],
+      "median_tokens": 814,
+      "p95_tokens": 1199,
+      "total_tokens": 29543,
+      "median_tool_calls": 2,
+      "mean_tool_calls": 2.081081081081081,
+      "recall_at_5": 0.9090909090909091,
+      "median_latency_ms": 31.794229988008738,
+      "p95_latency_ms": 61.35882204398513,
+      "tokens_measured": true
+    },
+    "compact-sqlite": {
+      "total_tasks": 37,
+      "answerable_tasks": 33,
+      "no_match_tasks": 4,
+      "answered_correct_cited": 33,
+      "no_match_correct": 4,
+      "misses": [],
+      "no_match_misses": [],
+      "median_tokens": 519,
+      "p95_tokens": 1629,
+      "total_tokens": 21792,
+      "median_tool_calls": 2,
+      "mean_tool_calls": 2.1621621621621623,
+      "recall_at_5": 0.9090909090909091,
+      "median_latency_ms": 8.885880990419537,
+      "p95_latency_ms": 14.135867008008063,
+      "tokens_measured": true,
+      "compact_payload_estimated_tokens": {
+        "sum": 11654,
+        "median": 242,
+        "p95": 1102
+      },
+      "compact_payload_measured_tokens": {
+        "sum": 11654,
+        "median": 242,
+        "p95": 1102
+      }
+    }
+  },
+  "paired": {
+    "fragments-default_vs_compact-sqlite": {
+      "paired_count": 33,
+      "paired_task_ids": [
+        "ex-deadline-error-v1",
+        "ex-payment-intent-v2",
+        "ex-refund-amount-error-v1",
+        "ex-refund-backoff-policy-v2",
+        "ex-api-key-credential-v1",
+        "ex-migration-verifier-v2",
+        "pr-retry-count-v1",
+        "pr-retry-count-v2",
+        "pr-refund-manual-review-v1",
+        "pr-partial-refunds-zero-v2",
+        "pr-retry-refund-error-v1",
+        "ce-curl-payment-v1",
+        "ce-python-gateway-v2",
+        "ce-curl-correlation-v1",
+        "ce-curl-correlation-v2",
+        "ce-retry-capture-method-v2",
+        "rh-refund-retries-v1",
+        "rh-refund-errors-v2",
+        "rh-api-timeouts-v1",
+        "cv-replay-header-v1",
+        "cv-replay-header-v2",
+        "cv-deadline-v1",
+        "cv-deadline-v2",
+        "cv-authorize-endpoint-v1",
+        "cv-intents-endpoint-v2",
+        "cy-replay-header-v1",
+        "cy-srok-v2",
+        "cy-operation-prefix-v1",
+        "cy-operation-prefix-v2",
+        "cy-retry-header-v2",
+        "fu-sentinel-v1",
+        "fu-sentinel-v2",
+        "fu-batch-header-v2"
+      ],
+      "base_median_tokens": 3005,
+      "compact_median_tokens": 522,
+      "reduction_pct": 82.62895174708818,
+      "target_30_met": true
+    },
+    "fragments-equal-budget_vs_compact-sqlite": {
+      "paired_count": 30,
+      "paired_task_ids": [
+        "ex-deadline-error-v1",
+        "ex-payment-intent-v2",
+        "ex-refund-amount-error-v1",
+        "ex-refund-backoff-policy-v2",
+        "ex-api-key-credential-v1",
+        "ex-migration-verifier-v2",
+        "pr-retry-count-v1",
+        "pr-retry-count-v2",
+        "pr-refund-manual-review-v1",
+        "pr-partial-refunds-zero-v2",
+        "pr-retry-refund-error-v1",
+        "ce-curl-payment-v1",
+        "ce-python-gateway-v2",
+        "ce-curl-correlation-v1",
+        "ce-curl-correlation-v2",
+        "ce-retry-capture-method-v2",
+        "rh-refund-retries-v1",
+        "rh-refund-errors-v2",
+        "rh-api-timeouts-v1",
+        "cv-replay-header-v1",
+        "cv-replay-header-v2",
+        "cv-deadline-v1",
+        "cv-deadline-v2",
+        "cv-authorize-endpoint-v1",
+        "cv-intents-endpoint-v2",
+        "cy-replay-header-v1",
+        "cy-srok-v2",
+        "cy-operation-prefix-v1",
+        "cy-operation-prefix-v2",
+        "cy-retry-header-v2"
+      ],
+      "base_median_tokens": 815.0,
+      "compact_median_tokens": 520.0,
+      "reduction_pct": 36.19631901840491,
+      "target_30_met": true
+    }
+  },
+  "full_set": {
+    "b_default_correct_cited": 33,
+    "b_equal_correct_cited": 30,
+    "c_correct_cited": 33,
+    "c_vs_b_default_no_drop": true,
+    "c_vs_b_equal_no_drop": true
+  },
+  "target_status": {
+    "threshold_pct": 30.0,
+    "paired_default_reduction_pct": 82.62895174708818,
+    "paired_equal_reduction_pct": 36.19631901840491,
+    "default_target_met": true,
+    "equal_budget_target_met": true,
+    "accuracy_no_drop": true,
+    "status": "met"
+  },
+  "raw": {
+    "grep+files": {
+      "ex-deadline-error-v1": {
+        "tokens": 2795,
+        "tool_calls": 4,
+        "success": true,
+        "latency_ms": 1.699
+      },
+      "ex-payment-intent-v2": {
+        "tokens": 2577,
+        "tool_calls": 3,
+        "success": true,
+        "latency_ms": 1.466
+      },
+      "ex-refund-amount-error-v1": {
+        "tokens": 842,
+        "tool_calls": 3,
+        "success": true,
+        "latency_ms": 1.341
+      },
+      "ex-refund-backoff-policy-v2": {
+        "tokens": 2700,
+        "tool_calls": 4,
+        "success": true,
+        "latency_ms": 1.338
+      },
+      "ex-api-key-credential-v1": {
+        "tokens": 2643,
+        "tool_calls": 4,
+        "success": true,
+        "latency_ms": 1.322
+      },
+      "ex-migration-verifier-v2": {
+        "tokens": 336,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 1.352
+      },
+      "pr-retry-count-v1": {
+        "tokens": 2937,
+        "tool_calls": 4,
+        "success": true,
+        "latency_ms": 1.378
+      },
+      "pr-retry-count-v2": {
+        "tokens": 2968,
+        "tool_calls": 4,
+        "success": true,
+        "latency_ms": 1.402
+      },
+      "pr-refund-manual-review-v1": {
+        "tokens": 3145,
+        "tool_calls": 4,
+        "success": true,
+        "latency_ms": 1.359
+      },
+      "pr-partial-refunds-zero-v2": {
+        "tokens": 2659,
+        "tool_calls": 4,
+        "success": true,
+        "latency_ms": 1.3
+      },
+      "pr-retry-refund-error-v1": {
+        "tokens": 3157,
+        "tool_calls": 6,
+        "success": true,
+        "latency_ms": 2.575
+      },
+      "ce-curl-payment-v1": {
+        "tokens": 2874,
+        "tool_calls": 4,
+        "success": true,
+        "latency_ms": 1.728
+      },
+      "ce-python-gateway-v2": {
+        "tokens": 3027,
+        "tool_calls": 4,
+        "success": true,
+        "latency_ms": 1.704
+      },
+      "ce-curl-correlation-v1": {
+        "tokens": 3207,
+        "tool_calls": 4,
+        "success": true,
+        "latency_ms": 1.4
+      },
+      "ce-curl-correlation-v2": {
+        "tokens": 3227,
+        "tool_calls": 4,
+        "success": true,
+        "latency_ms": 1.406
+      },
+      "ce-retry-capture-method-v2": {
+        "tokens": 2218,
+        "tool_calls": 4,
+        "success": true,
+        "latency_ms": 2.302
+      },
+      "rh-refund-retries-v1": {
+        "tokens": 3205,
+        "tool_calls": 4,
+        "success": true,
+        "latency_ms": 1.478
+      },
+      "rh-refund-errors-v2": {
+        "tokens": 3178,
+        "tool_calls": 5,
+        "success": true,
+        "latency_ms": 1.398
+      },
+      "rh-api-timeouts-v1": {
+        "tokens": 3455,
+        "tool_calls": 4,
+        "success": true,
+        "latency_ms": 1.401
+      },
+      "cv-replay-header-v1": {
+        "tokens": 3488,
+        "tool_calls": 5,
+        "success": true,
+        "latency_ms": 1.489
+      },
+      "cv-replay-header-v2": {
+        "tokens": 3393,
+        "tool_calls": 5,
+        "success": true,
+        "latency_ms": 1.507
+      },
+      "cv-deadline-v1": {
+        "tokens": 4323,
+        "tool_calls": 6,
+        "success": true,
+        "latency_ms": 1.654
+      },
+      "cv-deadline-v2": {
+        "tokens": 4340,
+        "tool_calls": 6,
+        "success": true,
+        "latency_ms": 1.65
+      },
+      "cv-authorize-endpoint-v1": {
+        "tokens": 4105,
+        "tool_calls": 6,
+        "success": true,
+        "latency_ms": 1.557
+      },
+      "cv-intents-endpoint-v2": {
+        "tokens": 4273,
+        "tool_calls": 6,
+        "success": true,
+        "latency_ms": 1.608
+      },
+      "cy-replay-header-v1": {
+        "tokens": 448,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 1.535
+      },
+      "cy-srok-v2": {
+        "tokens": 456,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 1.421
+      },
+      "cy-operation-prefix-v1": {
+        "tokens": 536,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 1.541
+      },
+      "cy-operation-prefix-v2": {
+        "tokens": 533,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 1.526
+      },
+      "cy-retry-header-v2": {
+        "tokens": 446,
+        "tool_calls": 3,
+        "success": true,
+        "latency_ms": 2.704
+      },
+      "nm-ledger-mirror-v1": {
+        "tokens": 0,
+        "tool_calls": 1,
+        "success": true,
+        "latency_ms": 1.054
+      },
+      "nm-telemetry-v2": {
+        "tokens": 0,
+        "tool_calls": 1,
+        "success": true,
+        "latency_ms": 1.091
+      },
+      "nm-quantum-token-v1": {
+        "tokens": 0,
+        "tool_calls": 1,
+        "success": true,
+        "latency_ms": 1.112
+      },
+      "nm-cyrillic-v2": {
+        "tokens": 0,
+        "tool_calls": 1,
+        "success": true,
+        "latency_ms": 1.11
+      },
+      "fu-sentinel-v1": {
+        "tokens": 3849,
+        "tool_calls": 3,
+        "success": true,
+        "latency_ms": 1.413
+      },
+      "fu-sentinel-v2": {
+        "tokens": 3594,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 1.366
+      },
+      "fu-batch-header-v2": {
+        "tokens": 3594,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 1.427
+      }
+    },
+    "fragments-default": {
+      "ex-deadline-error-v1": {
+        "tokens": 1571,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 38.238
+      },
+      "ex-payment-intent-v2": {
+        "tokens": 2623,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 48.872
+      },
+      "ex-refund-amount-error-v1": {
+        "tokens": 1067,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 29.122
+      },
+      "ex-refund-backoff-policy-v2": {
+        "tokens": 2391,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 46.745
+      },
+      "ex-api-key-credential-v1": {
+        "tokens": 1571,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 47.303
+      },
+      "ex-migration-verifier-v2": {
+        "tokens": 2345,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 30.654
+      },
+      "pr-retry-count-v1": {
+        "tokens": 3494,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 55.089
+      },
+      "pr-retry-count-v2": {
+        "tokens": 3531,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 48.833
+      },
+      "pr-refund-manual-review-v1": {
+        "tokens": 2926,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 27.509
+      },
+      "pr-partial-refunds-zero-v2": {
+        "tokens": 1333,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 26.885
+      },
+      "pr-retry-refund-error-v1": {
+        "tokens": 3308,
+        "tool_calls": 3,
+        "success": true,
+        "latency_ms": 96.019
+      },
+      "ce-curl-payment-v1": {
+        "tokens": 3039,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 45.836
+      },
+      "ce-python-gateway-v2": {
+        "tokens": 3473,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 54.575
+      },
+      "ce-curl-correlation-v1": {
+        "tokens": 3551,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 46.201
+      },
+      "ce-curl-correlation-v2": {
+        "tokens": 3720,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 47.1
+      },
+      "ce-retry-capture-method-v2": {
+        "tokens": 3692,
+        "tool_calls": 3,
+        "success": true,
+        "latency_ms": 76.87
+      },
+      "rh-refund-retries-v1": {
+        "tokens": 2242,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 29.908
+      },
+      "rh-refund-errors-v2": {
+        "tokens": 3005,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 53.286
+      },
+      "rh-api-timeouts-v1": {
+        "tokens": 3389,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 52.166
+      },
+      "cv-replay-header-v1": {
+        "tokens": 3326,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 50.833
+      },
+      "cv-replay-header-v2": {
+        "tokens": 3179,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 51.87
+      },
+      "cv-deadline-v1": {
+        "tokens": 4308,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 48.926
+      },
+      "cv-deadline-v2": {
+        "tokens": 4352,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 49.878
+      },
+      "cv-authorize-endpoint-v1": {
+        "tokens": 3367,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 47.354
+      },
+      "cv-intents-endpoint-v2": {
+        "tokens": 3640,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 46.335
+      },
+      "cy-replay-header-v1": {
+        "tokens": 977,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 44.161
+      },
+      "cy-srok-v2": {
+        "tokens": 1119,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 43.721
+      },
+      "cy-operation-prefix-v1": {
+        "tokens": 1110,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 45.771
+      },
+      "cy-operation-prefix-v2": {
+        "tokens": 1116,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 55.099
+      },
+      "cy-retry-header-v2": {
+        "tokens": 885,
+        "tool_calls": 3,
+        "success": true,
+        "latency_ms": 64.686
+      },
+      "nm-ledger-mirror-v1": {
+        "tokens": 616,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 32.339
+      },
+      "nm-telemetry-v2": {
+        "tokens": 563,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 32.859
+      },
+      "nm-quantum-token-v1": {
+        "tokens": 617,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 33.078
+      },
+      "nm-cyrillic-v2": {
+        "tokens": 565,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 33.295
+      },
+      "fu-sentinel-v1": {
+        "tokens": 2459,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 65.048
+      },
+      "fu-sentinel-v2": {
+        "tokens": 2349,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 64.441
+      },
+      "fu-batch-header-v2": {
+        "tokens": 3431,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 75.655
+      }
+    },
+    "fragments-equal-budget": {
+      "ex-deadline-error-v1": {
+        "tokens": 854,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 36.409
+      },
+      "ex-payment-intent-v2": {
+        "tokens": 813,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 39.855
+      },
+      "ex-refund-amount-error-v1": {
+        "tokens": 920,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 44.467
+      },
+      "ex-refund-backoff-policy-v2": {
+        "tokens": 759,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 36.399
+      },
+      "ex-api-key-credential-v1": {
+        "tokens": 859,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 35.559
+      },
+      "ex-migration-verifier-v2": {
+        "tokens": 678,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 34.36
+      },
+      "pr-retry-count-v1": {
+        "tokens": 750,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 30.127
+      },
+      "pr-retry-count-v2": {
+        "tokens": 756,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 31.523
+      },
+      "pr-refund-manual-review-v1": {
+        "tokens": 855,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 27.652
+      },
+      "pr-partial-refunds-zero-v2": {
+        "tokens": 867,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 26.651
+      },
+      "pr-retry-refund-error-v1": {
+        "tokens": 1253,
+        "tool_calls": 3,
+        "success": true,
+        "latency_ms": 61.359
+      },
+      "ce-curl-payment-v1": {
+        "tokens": 749,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 53.03
+      },
+      "ce-python-gateway-v2": {
+        "tokens": 856,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 59.581
+      },
+      "ce-curl-correlation-v1": {
+        "tokens": 615,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 31.794
+      },
+      "ce-curl-correlation-v2": {
+        "tokens": 625,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 39.47
+      },
+      "ce-retry-capture-method-v2": {
+        "tokens": 1199,
+        "tool_calls": 3,
+        "success": true,
+        "latency_ms": 92.369
+      },
+      "rh-refund-retries-v1": {
+        "tokens": 814,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 32.147
+      },
+      "rh-refund-errors-v2": {
+        "tokens": 1061,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 32.284
+      },
+      "rh-api-timeouts-v1": {
+        "tokens": 870,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 28.827
+      },
+      "cv-replay-header-v1": {
+        "tokens": 627,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 28.48
+      },
+      "cv-replay-header-v2": {
+        "tokens": 630,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 28.369
+      },
+      "cv-deadline-v1": {
+        "tokens": 871,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 28.067
+      },
+      "cv-deadline-v2": {
+        "tokens": 877,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 29.353
+      },
+      "cv-authorize-endpoint-v1": {
+        "tokens": 615,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 28.652
+      },
+      "cv-intents-endpoint-v2": {
+        "tokens": 625,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 29.296
+      },
+      "cy-replay-header-v1": {
+        "tokens": 754,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 28.148
+      },
+      "cy-srok-v2": {
+        "tokens": 894,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 31.29
+      },
+      "cy-operation-prefix-v1": {
+        "tokens": 813,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 49.749
+      },
+      "cy-operation-prefix-v2": {
+        "tokens": 816,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 43.228
+      },
+      "cy-retry-header-v2": {
+        "tokens": 885,
+        "tool_calls": 3,
+        "success": true,
+        "latency_ms": 51.536
+      },
+      "nm-ledger-mirror-v1": {
+        "tokens": 616,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 29.828
+      },
+      "nm-telemetry-v2": {
+        "tokens": 563,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 26.315
+      },
+      "nm-quantum-token-v1": {
+        "tokens": 617,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 26.052
+      },
+      "nm-cyrillic-v2": {
+        "tokens": 565,
+        "tool_calls": 2,
+        "success": true,
+        "latency_ms": 25.139
+      },
+      "fu-sentinel-v1": {
+        "tokens": 842,
+        "tool_calls": 2,
+        "success": false,
+        "latency_ms": 31.682
+      },
+      "fu-sentinel-v2": {
+        "tokens": 845,
+        "tool_calls": 2,
+        "success": false,
+        "latency_ms": 49.618
+      },
+      "fu-batch-header-v2": {
+        "tokens": 935,
+        "tool_calls": 2,
+        "success": false,
+        "latency_ms": 44.455
+      }
+    },
+    "compact-sqlite": {
+      "ex-deadline-error-v1": {
+        "tokens": 524,
+        "tool_calls": 2,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 7.829
+      },
+      "ex-payment-intent-v2": {
+        "tokens": 522,
+        "tool_calls": 2,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 7.352
+      },
+      "ex-refund-amount-error-v1": {
+        "tokens": 524,
+        "tool_calls": 2,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 7.002
+      },
+      "ex-refund-backoff-policy-v2": {
+        "tokens": 516,
+        "tool_calls": 2,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 6.63
+      },
+      "ex-api-key-credential-v1": {
+        "tokens": 519,
+        "tool_calls": 2,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 7.339
+      },
+      "ex-migration-verifier-v2": {
+        "tokens": 521,
+        "tool_calls": 2,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 8.156
+      },
+      "pr-retry-count-v1": {
+        "tokens": 524,
+        "tool_calls": 2,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 9.203
+      },
+      "pr-retry-count-v2": {
+        "tokens": 524,
+        "tool_calls": 2,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 9.989
+      },
+      "pr-refund-manual-review-v1": {
+        "tokens": 524,
+        "tool_calls": 2,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 7.886
+      },
+      "pr-partial-refunds-zero-v2": {
+        "tokens": 510,
+        "tool_calls": 2,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 6.675
+      },
+      "pr-retry-refund-error-v1": {
+        "tokens": 597,
+        "tool_calls": 3,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 10.435
+      },
+      "ce-curl-payment-v1": {
+        "tokens": 477,
+        "tool_calls": 2,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 8.179
+      },
+      "ce-python-gateway-v2": {
+        "tokens": 480,
+        "tool_calls": 2,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 14.136
+      },
+      "ce-curl-correlation-v1": {
+        "tokens": 472,
+        "tool_calls": 2,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 8.978
+      },
+      "ce-curl-correlation-v2": {
+        "tokens": 484,
+        "tool_calls": 2,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 8.743
+      },
+      "ce-retry-capture-method-v2": {
+        "tokens": 573,
+        "tool_calls": 3,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 13.881
+      },
+      "rh-refund-retries-v1": {
+        "tokens": 512,
+        "tool_calls": 2,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 8.148
+      },
+      "rh-refund-errors-v2": {
+        "tokens": 519,
+        "tool_calls": 2,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 8.886
+      },
+      "rh-api-timeouts-v1": {
+        "tokens": 512,
+        "tool_calls": 2,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 7.733
+      },
+      "cv-replay-header-v1": {
+        "tokens": 524,
+        "tool_calls": 2,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 9.525
+      },
+      "cv-replay-header-v2": {
+        "tokens": 524,
+        "tool_calls": 2,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 9.445
+      },
+      "cv-deadline-v1": {
+        "tokens": 505,
+        "tool_calls": 2,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 9.234
+      },
+      "cv-deadline-v2": {
+        "tokens": 511,
+        "tool_calls": 2,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 9.091
+      },
+      "cv-authorize-endpoint-v1": {
+        "tokens": 514,
+        "tool_calls": 2,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 8.149
+      },
+      "cv-intents-endpoint-v2": {
+        "tokens": 518,
+        "tool_calls": 2,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 8.412
+      },
+      "cy-replay-header-v1": {
+        "tokens": 461,
+        "tool_calls": 2,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 9.264
+      },
+      "cy-srok-v2": {
+        "tokens": 524,
+        "tool_calls": 2,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 9.431
+      },
+      "cy-operation-prefix-v1": {
+        "tokens": 524,
+        "tool_calls": 2,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 9.193
+      },
+      "cy-operation-prefix-v2": {
+        "tokens": 524,
+        "tool_calls": 2,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 9.005
+      },
+      "cy-retry-header-v2": {
+        "tokens": 542,
+        "tool_calls": 3,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 9.849
+      },
+      "nm-ledger-mirror-v1": {
+        "tokens": 358,
+        "tool_calls": 2,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 3.802
+      },
+      "nm-telemetry-v2": {
+        "tokens": 344,
+        "tool_calls": 2,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 3.713
+      },
+      "nm-quantum-token-v1": {
+        "tokens": 359,
+        "tool_calls": 2,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 3.777
+      },
+      "nm-cyrillic-v2": {
+        "tokens": 346,
+        "tool_calls": 2,
+        "success": true,
+        "followup_applied": false,
+        "latency_ms": 3.808
+      },
+      "fu-sentinel-v1": {
+        "tokens": 1619,
+        "tool_calls": 3,
+        "success": true,
+        "followup_applied": true,
+        "latency_ms": 13.581
+      },
+      "fu-sentinel-v2": {
+        "tokens": 1629,
+        "tool_calls": 3,
+        "success": true,
+        "followup_applied": true,
+        "latency_ms": 13.802
+      },
+      "fu-batch-header-v2": {
+        "tokens": 1632,
+        "tool_calls": 3,
+        "success": true,
+        "followup_applied": true,
+        "latency_ms": 21.597
+      }
+    }
+  }
+}

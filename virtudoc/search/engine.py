@@ -38,6 +38,11 @@ class Snippet:
     source_rank: int = 1
     lines: tuple[int, int] | None = None
     commit: str | None = None
+    chunk_id: int | None = None
+    document_id: int | None = None
+    document_uid: str = ""
+    revision: int = 1
+    source_type: str = "files"
 
 
 @dataclass
@@ -185,7 +190,7 @@ def _fetch_candidates(
 ) -> list[sqlite3.Row]:
     sql = f"""
         SELECT c.id, c.heading_path, c.text, c.token_est, c.lang, c.library_id, d.rel_path,
-               c.start_line, c.end_line,
+               c.start_line, c.end_line, c.document_id, d.revision, d.uid, d.source_type,
                bm25({table}) AS rank,
                COALESCE(
                    (SELECT ls.rank FROM library_sources ls
@@ -522,6 +527,11 @@ def _page_snippets(
                     source_rank=_row_source_rank(row),
                     lines=_row_lines(row),
                     commit=_row_commit(conn, row, commits),
+                    chunk_id=int(row["id"]),
+                    document_id=int(row["document_id"]),
+                    document_uid=row["uid"] or "",
+                    revision=int(row["revision"] or 1),
+                    source_type=row["source_type"] or "files",
                 )
             )
             cursor += 1

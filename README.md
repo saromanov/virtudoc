@@ -187,6 +187,7 @@ inconclusive. For `code_contradicts`, inspect `absent` before using the example.
 | Index a working tree alongside releases | `virtudoc add ./docs --name mylib --branch` |
 | Refresh changed files | `virtudoc update --name mylib` |
 | Rebuild after changing chunk settings | `virtudoc reindex mylib` |
+| Store Markdown in the database (SQL-backed library) | `virtudoc doc put --name mylib --version 1.0 --path guide.md < guide.md` |
 | Attach a team rule to a file | `virtudoc note add mylib --path api/retry.md --text "Cap retries at three."` |
 | Review note status | `virtudoc note list mylib` |
 | Check sources, index integrity, and version drift | `virtudoc doctor` |
@@ -216,6 +217,12 @@ or rebuild the index. Treat bundles as private copies of your documentation.
 
 </details>
 
+SQL-backed documents are stored only in the index — see
+[SQL-backed documents](https://github.com/saromanov/virtudoc/blob/main/docs/sql-storage.md).
+Agents can also request compact passages with `mode="compact"`; MCP writes
+stay off by default. Comparative token measurements are published in
+[evals/token_savings/README.md](https://github.com/saromanov/virtudoc/blob/main/evals/token_savings/README.md).
+
 ## Privacy and network access
 
 **Local search stays on your machine.** The `fetch` command downloads remote
@@ -240,7 +247,7 @@ check on warnings.
 ## Documentation
 
 - [Configuration](https://github.com/saromanov/virtudoc/blob/main/docs/configuration.md) — data directory, token budgets, and refresh settings
-- [Indexing](https://github.com/saromanov/virtudoc/blob/main/docs/indexing.md) and [search](https://github.com/saromanov/virtudoc/blob/main/docs/search.md) — parsing, chunking, and ranking
+- [Indexing](https://github.com/saromanov/virtudoc/blob/main/docs/indexing.md), [SQL-backed documents](https://github.com/saromanov/virtudoc/blob/main/docs/sql-storage.md), and [search](https://github.com/saromanov/virtudoc/blob/main/docs/search.md) — parsing, chunking, stored Markdown, ranking and compact retrieval
 - [Versions](https://github.com/saromanov/virtudoc/blob/main/docs/versions.md) and [team notes](https://github.com/saromanov/virtudoc/blob/main/docs/notes.md) — dependency matching and stale guidance
 - [Troubleshooting](https://github.com/saromanov/virtudoc/blob/main/docs/troubleshooting.md) — missing results and connection problems
 - [Architecture](https://github.com/saromanov/virtudoc/blob/main/ARCHITECTURE.md) — components, data flow, and storage

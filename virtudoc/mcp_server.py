@@ -21,16 +21,30 @@ from .evidence import example_calls
 from .fetcher import ensure_pinned_checkout
 from .grounding import verify
 from .indexer.chunker import Chunker
-from .indexer.indexer import freshness_payload, refresh_if_stale
+from .indexer.indexer import (
+    IndexLockError,
+    LibraryNotFoundError,
+    freshness_payload,
+    refresh_if_stale,
+)
 from .logging_setup import get_logger
 from .notes import build_notes_payload
 from .payload import coverage_message, doc_payload
+from .search.compact import build_compact_search, read_reference
 from .search.engine import (
     library_outline,
     resolve_libraries,
     search,
     secondary_source_count,
     top_level_sections,
+)
+from .sql_docs import (
+    DocumentPathError,
+    DocumentRevisionError,
+    DocumentTooLargeError,
+    LibrarySourceTypeError,
+    upsert_document,
+    validate_document_path,
 )
 from .versions import (
     ResolvedVersion,
@@ -97,7 +111,14 @@ GET_DOCS_DESCRIPTION = (
     "Never infer a signature from mentioned, example_only, absent or unknown. "
     "Note status current describes freshness only. Check mentions_unverified, mentions_missing "
     "and call_validation. Never recommend incompatible calls, even when verified. "
-    "Respect coverage and grounding; never fill gaps from memory."
+    "Respect coverage and grounding; never fill gaps from memory. "
+    "mode='compact' is opt-in: it returns ranked non-overlapping passages with "
+    "path, heading, revision and ref; the token budget applies to the full "
+    "serialized compact payload (estimated tokens). With mode='compact', pass "
+    "ref without query to read the full passage; stale_reference means the "
+    "document changed or was deleted, so rerun the compact search. Pass "
+    "continuation to fetch remaining passages; budget_too_small is a documented "
+    "minimal error that needs a larger budget."
 )
 
 
@@ -236,17 +257,28 @@ def build_server(config: Config) -> MCPServer:
     )
     def get_library_docs(
         libraryId: str,
-        query: str,
+        query: str | None = None,
         tokens: int = default_tokens,
         language: str | None = None,
         page: int = 1,
         mode: str = "fragments",
         section: str | None = None,
         projectPath: str | None = None,
+        ref: str | None = None,
+        continuation: str | None = None,
     ) -> dict[str, Any]:
-        if mode not in ("fragments", "outline"):
-            raise ToolError(f"unsupported mode: {mode!r}; supported: 'fragments', 'outline'")
-        budget = min(max(tokens, 100), MAX_TOKENS_HARD_LIMIT)
+        if mode not in ("fragments", "outline", "compact"):
+            raise ToolError(
+                f"unsupported mode: {mode!r}; supported: 'fragments', 'outline', 'compact'"
+            )
+        if mode == "compact":
+            budget = min(max(tokens, 1), MAX_TOKENS_HARD_LIMIT)
+            if ref is None and not query:
+                raise ToolError("query or ref is required")
+        else:
+            budget = min(max(tokens, 100), MAX_TOKENS_HARD_LIMIT)
+            if query is None:
+                raise ToolError("query is required")
         page = max(page, 1)
         with connect() as conn:
             lib = conn.execute(
@@ -261,6 +293,24 @@ def build_server(config: Config) -> MCPServer:
             # index an agent is about to read (FR-1.6).
             if config.get_bool("index.auto_refresh"):
                 refresh_if_stale(conn, libraryId, chunker)
+            if mode == "compact":
+                if ref is not None:
+                    return read_reference(
+                        conn, ref, library_id=libraryId, budget=budget, config=config
+                    )
+                warning = mismatch_payload(conn, libraryId, project_path=projectPath)
+                extra = {"version_mismatch": warning} if warning else None
+                return build_compact_search(
+                    conn,
+                    config=config,
+                    library_id=libraryId,
+                    query=query,
+                    budget=budget,
+                    language=language,
+                    section=section,
+                    continuation=continuation,
+                    extra=extra,
+                )
             freshness = freshness_payload(conn, libraryId)
             checker = IdentifierChecker(conn, libraryId)
             warning = mismatch_payload(conn, libraryId, project_path=projectPath)
@@ -389,6 +439,97 @@ def build_server(config: Config) -> MCPServer:
                 ],
                 trailing=trailing,
             )
+
+    if config.get_bool("writes.enabled"):
+
+        @server.tool(
+            name="upsert-library-doc",
+            description=(
+                "Write-enabled documentation upsert for a sqlite-backed library only. "
+                "Creates a Markdown document or updates it with expectedRevision. "
+                "Pass the current revision from a previous call to update; omit "
+                "expectedRevision only when creating a new document. Writes are "
+                "rejected for file-backed libraries and above writes.max_bytes "
+                "(default 256 KiB). The response returns id, library_id, path, "
+                "revision and status without the markdown body."
+            ),
+        )
+        def upsert_library_doc(
+            libraryId: str,
+            path: str,
+            markdown: str,
+            expectedRevision: int | None = None,
+        ) -> dict[str, Any]:
+            raw_allowed = config.get("writes.libraries")
+            if isinstance(raw_allowed, (list, tuple)):
+                allowed = {str(item).strip() for item in raw_allowed if str(item).strip()}
+            else:
+                allowed = {
+                    part.strip() for part in str(raw_allowed or "").split(",") if part.strip()
+                }
+            max_bytes = config.get_int("writes.max_bytes")
+            with connect() as conn:
+                row = conn.execute(
+                    "SELECT id, name, version, source_type FROM libraries WHERE id = ?",
+                    (libraryId,),
+                ).fetchone()
+                if row is None:
+                    raise ToolError(f"library not found: {libraryId!r}")
+                if row["source_type"] != "sqlite":
+                    raise ToolError(
+                        f"library {libraryId!r} is file-backed; "
+                        "MCP writes are only allowed for sqlite-backed libraries"
+                    )
+                if allowed and libraryId not in allowed and row["name"] not in allowed:
+                    raise ToolError(f"writes are not allowed for library {libraryId!r}")
+                try:
+                    rel_path = validate_document_path(path)
+                    doc_row = conn.execute(
+                        "SELECT id, revision FROM documents WHERE library_id = ? AND rel_path = ?",
+                        (libraryId, rel_path),
+                    ).fetchone()
+                    if doc_row is None:
+                        if expectedRevision is not None:
+                            raise ToolError(
+                                f"revision conflict: expected {expectedRevision}, "
+                                "current revision is None"
+                            )
+                        result = upsert_document(
+                            conn,
+                            chunker=chunker,
+                            library_id=libraryId,
+                            path=path,
+                            markdown=markdown,
+                            max_bytes=max_bytes,
+                            expect_new=True,
+                        )
+                    else:
+                        current_revision = int(doc_row["revision"])
+                        if expectedRevision is None:
+                            raise ToolError(
+                                f"revision conflict: current revision is {current_revision}; "
+                                "pass expectedRevision to update"
+                            )
+                        result = upsert_document(
+                            conn,
+                            chunker=chunker,
+                            library_id=libraryId,
+                            path=path,
+                            markdown=markdown,
+                            expected_revision=expectedRevision,
+                            max_bytes=max_bytes,
+                        )
+                except (
+                    DocumentPathError,
+                    DocumentRevisionError,
+                    DocumentTooLargeError,
+                    LibrarySourceTypeError,
+                    LibraryNotFoundError,
+                    ValueError,
+                    IndexLockError,
+                ) as exc:
+                    raise ToolError(str(exc)) from exc
+            return result.to_dict()
 
     return server
 

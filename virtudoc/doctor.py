@@ -101,6 +101,9 @@ def drift_entries(conn: sqlite3.Connection, libraries: list[sqlite3.Row]) -> lis
     }
     entries: list[dict[str, str]] = []
     for lib in libraries:
+        if "source_type" in lib.keys() and lib["source_type"] == "sqlite":
+            entries.append({"library": lib["id"], "state": "sqlite"})
+            continue
         current = git_state(Path(lib["source_path"]))
         recorded = stored.get(lib["id"])
         if current is None:
@@ -127,6 +130,8 @@ def _report_drift(
             result.warn(f"{entry['library']}: working tree changed since the last index")
         elif state == "clean":
             result.ok(f"{entry['library']}: source matches the index")
+        elif state == "sqlite":
+            result.info(f"{entry['library']}: git state not applicable (sqlite-backed source)")
         else:
             result.info(f"{entry['library']}: git state unknown (no git repository)")
 
@@ -143,6 +148,42 @@ def _report_leaks(result: CheckResult, conn: sqlite3.Connection, cfg: Config) ->
             f"{finding.library_id}: possible secret ({finding.pattern}) "
             f"in {finding.rel_path}: {finding.excerpt}"
         )
+
+
+def _report_library_notes(
+    result: CheckResult, conn: sqlite3.Connection, lib: sqlite3.Row, cfg: Config, notes: bool
+) -> None:
+    notes_for_library = note_statuses(conn, lib["id"])
+    if notes:
+        scoped = [n for n in notes_for_library if n.scope_version in (None, lib["version"])]
+        check_note_evidence(IdentifierChecker(conn, lib["id"]), scoped)
+        for note in scoped:
+            for label, names in (
+                ("missing", note.mentions_missing),
+                ("unverified", note.mentions_unverified),
+            ):
+                if names:
+                    result.warning(f"{lib['id']}: note #{note.id} {label}: {', '.join(names)}")
+    stale = [note for note in notes_for_library if note.status == "stale"]
+    limit = cfg.get_int("notes.max_note_tokens")
+    for note in notes_for_library:
+        tokens = estimate_tokens(note.text)
+        if tokens > limit:
+            result.info(
+                f"ℹ {lib['name']}: note #{note.id} is {tokens} tokens "
+                f"(limit {limit}): split this note"
+            )
+    for note in stale:
+        detail = ", ".join(note.missing_symbols or note.stale_details[:5])
+        suffix = f": {detail}" if detail else ""
+        result.warning(
+            f"{lib['name']}: note #{note.id} is stale ({note.stale_reason or 'unknown'}{suffix})"
+        )
+        if note.stale_reason == "symbol_removed":
+            result.info(f'  edit:     virtudoc note edit {lib["name"]} {note.id} --text "..."')
+        else:
+            result.info(f"  review:   virtudoc note review {lib['name']} {note.id}")
+        result.info(f"  reanchor: virtudoc note review {lib['name']} {note.id} --reanchor")
 
 
 def run_doctor(
@@ -177,15 +218,30 @@ def run_doctor(
         result.info("no libraries registered")
     for lib in libraries:
         source = Path(lib["source_path"])
-        for extra in conn.execute(
-            "SELECT source_path FROM library_sources WHERE library_id = ?"
-            " ORDER BY rank, source_path",
-            (lib["id"],),
-        ):
-            extra_source = Path(extra["source_path"])
-            if not extra_source.is_dir():
-                result.warn(f"{lib['id']}: secondary source directory missing: {extra_source}")
-        if source.is_dir():
+        is_sqlite = "source_type" in lib.keys() and lib["source_type"] == "sqlite"
+        if not is_sqlite:
+            for extra in conn.execute(
+                "SELECT source_path FROM library_sources WHERE library_id = ?"
+                " ORDER BY rank, source_path",
+                (lib["id"],),
+            ):
+                extra_source = Path(extra["source_path"])
+                if not extra_source.is_dir():
+                    result.warn(f"{lib['id']}: secondary source directory missing: {extra_source}")
+        if is_sqlite:
+            result.ok(
+                f"{lib['id']}: sqlite-backed source, {lib['doc_count']} documents, "
+                f"{lib['chunk_count']} chunks, {lib['note_count']} notes, "
+                f"docs version: {lib['version'] or 'unknown'}"
+            )
+            failures = load_index_failures(conn, lib["id"])
+            if failures:
+                shown = ", ".join(sorted(failures)[:3])
+                if len(failures) > 3:
+                    shown += f", ... ({len(failures) - 3} more)"
+                result.warn(f"{lib['id']}: documents failed to index: {shown}")
+            _report_library_notes(result, conn, lib, cfg, notes)
+        elif source.is_dir():
             result.ok(
                 f"{lib['id']}: source present, {lib['doc_count']} documents, "
                 f"{lib['chunk_count']} chunks, {lib['note_count']} notes, "
@@ -197,42 +253,7 @@ def run_doctor(
                 if len(failures) > 3:
                     shown += f", ... ({len(failures) - 3} more)"
                 result.warn(f"{lib['id']}: files failed to index: {shown}")
-            notes_for_library = note_statuses(conn, lib["id"])
-            if notes:
-                scoped = [n for n in notes_for_library if n.scope_version in (None, lib["version"])]
-                check_note_evidence(IdentifierChecker(conn, lib["id"]), scoped)
-                for note in scoped:
-                    for label, names in (
-                        ("missing", note.mentions_missing),
-                        ("unverified", note.mentions_unverified),
-                    ):
-                        if names:
-                            result.warning(
-                                f"{lib['id']}: note #{note.id} {label}: {', '.join(names)}"
-                            )
-            stale = [note for note in notes_for_library if note.status == "stale"]
-            limit = cfg.get_int("notes.max_note_tokens")
-            for note in notes_for_library:
-                tokens = estimate_tokens(note.text)
-                if tokens > limit:
-                    result.info(
-                        f"ℹ {lib['name']}: note #{note.id} is {tokens} tokens "
-                        f"(limit {limit}): split this note"
-                    )
-            for note in stale:
-                detail = ", ".join(note.missing_symbols or note.stale_details[:5])
-                suffix = f": {detail}" if detail else ""
-                result.warning(
-                    f"{lib['name']}: note #{note.id} is stale "
-                    f"({note.stale_reason or 'unknown'}{suffix})"
-                )
-                if note.stale_reason == "symbol_removed":
-                    result.info(
-                        f'  edit:     virtudoc note edit {lib["name"]} {note.id} --text "..."'
-                    )
-                else:
-                    result.info(f"  review:   virtudoc note review {lib['name']} {note.id}")
-                result.info(f"  reanchor: virtudoc note review {lib['name']} {note.id} --reanchor")
+            _report_library_notes(result, conn, lib, cfg, notes)
             _warn_unstable_source(result, lib["id"], source)
         else:
             result.warn(f"{lib['id']}: source directory missing: {source}")
